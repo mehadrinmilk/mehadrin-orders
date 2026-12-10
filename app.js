@@ -526,7 +526,7 @@ function adminUsers(box) {
           h('div', { class: 'note' }, u.email + ' • joined ' + new Date(u.created_at).toLocaleDateString())),
         u.status !== 'approved' ? h('button', { class: 'btn ok sm', onclick: function () { upd({ status: 'approved' }); } }, 'Approve') : null,
         u.status !== 'blocked' && !self ? h('button', { class: 'btn sec sm', onclick: function () { ask('Block ' + (u.full_name || u.email) + '?', 'They will no longer be able to see customers or enter orders.', 'Block', function () { upd({ status: 'blocked', is_admin: false }); }, true); } }, u.status === 'pending' ? 'Reject' : 'Block') : null,
-        u.status === 'approved' && !self ? h('button', { class: 'btn sec sm', onclick: function () { upd({ is_admin: !u.is_admin }); } }, u.is_admin ? 'Remove admin' : 'Make admin') : null),
+        u.status === 'approved' && !self ? h('button', { class: 'btn sec sm', onclick: function () { var nm = u.full_name || u.email; if (u.is_admin) ask('Remove admin rights?', nm + ' will go back to a regular seller and only see their own orders.', 'Remove admin', function () { upd({ is_admin: false }); }, true); else ask('Make ' + nm + ' an admin?', 'They will see all orders and be able to approve users, give admin rights, change the order email list and edit products.', 'Make admin', function () { upd({ is_admin: true }); }); } }, u.is_admin ? 'Remove admin' : 'Make admin') : null),
         h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'note' }, 'Rep code (shows "My customers"):'), rep, h('button', { class: 'btn sec sm', onclick: function () { upd({ rep: rep.value.trim().toUpperCase() || null }); } }, 'Save'))));
     });
   });
