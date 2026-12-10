@@ -80,6 +80,8 @@ function showLoader() { var l = document.getElementById('loader'); if (!l) retur
   if (!quoteTimer) quoteTimer = setInterval(nextQuote, 3500); }
 function hideLoader() { var wait = Math.max(0, 1800 - (Date.now() - loaderShownAt));
   setTimeout(function () { var l = document.getElementById('loader'); if (l) l.classList.add('out'); clearInterval(quoteTimer); quoteTimer = null; }, wait); }
+function setHeaderH() { var hd = document.querySelector('header'); if (hd) document.documentElement.style.setProperty('--hh', hd.offsetHeight + 'px'); }
+window.addEventListener('resize', setHeaderH); setTimeout(setHeaderH, 0); setInterval(setHeaderH, 1500);
 (function () { var el = document.getElementById('quote'); if (el) { el.textContent = QUOTES[qi]; el.append(h('small', {}, 'Mehadrin Order Desk')); } showLoader(); })();
 
 /* ---------- auth ---------- */
@@ -108,7 +110,10 @@ function paintWho() {
   var b = document.getElementById('who');
   if (!session) { b.style.display = 'none'; return; }
   b.style.display = '';
-  b.textContent = '👤 ' + ((profile && profile.full_name) || session.user.email) + ' ▾';
+  var nm = (profile && profile.full_name) || session.user.email;
+  var ini = (profile && profile.rep && profile.rep.length <= 3 ? profile.rep : nm.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0); }).join('')).toUpperCase();
+  b.textContent = ''; b.title = nm;
+  b.append(h('span', { class: 'whofull' }, '👤 ' + nm + ' ▾'), h('span', { class: 'whoini' }, ini || '?'));
   b.onclick = function () {
     modal(h('div', {}, h('h3', {}, (profile && profile.full_name) || 'Account'), h('p', { class: 'note' }, session.user.email),
       h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:14px' },
