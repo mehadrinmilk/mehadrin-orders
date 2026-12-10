@@ -183,8 +183,11 @@ function paintNav() {
     nav.append(h('button', { class: tab === t[0] ? 'on' : '', onclick: function () { tab = t[0]; if (t[0] === 'orders') loadOrders().then(render); render(); } }, t[1]));
   });
 }
+var lastView = '';
 function render() {
   if (!profile || profile.status !== 'approved') return;
+  var view = tab + '|' + step + '|' + (done ? 'd' : '') + '|' + (tab === 'admin' ? adminTab : '');
+  app.classList.toggle('anim', view !== lastView); lastView = view;
   paintNav(); app.textContent = ''; document.getElementById('cartbar').style.display = 'none';
   if (!loaded) { app.append(h('div', { class: 'empty' }, 'Loading…')); return; }
   if (tab === 'new') renderNew(); else if (tab === 'orders') renderOrders(); else renderAdmin();
@@ -351,7 +354,7 @@ function fillItems(list, usual) {
 function setQty(sku, v) { v = Math.max(0, Math.min(9999, Math.floor(+v || 0))); if (v) cart[sku] = v; else delete cart[sku]; updateCartBar(); }
 function itemRow(it) {
   var sku = it.code, inp = h('input', { type: 'number', inputmode: 'numeric', min: '0', value: cart[sku] || '', placeholder: '0' }), row;
-  function sync() { row.className = 'item' + (cart[sku] ? ' has' : ''); inp.value = cart[sku] || ''; }
+  function sync() { row.className = 'item' + (cart[sku] ? ' has' : ''); inp.value = cart[sku] || ''; inp.classList.remove('bump'); void inp.offsetWidth; inp.classList.add('bump'); }
   inp.addEventListener('input', function () { setQty(sku, inp.value); row.className = 'item' + (cart[sku] ? ' has' : ''); });
   inp.addEventListener('focus', function () { inp.select(); });
   row = h('div', { class: 'item' + (cart[sku] ? ' has' : '') },
