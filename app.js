@@ -204,7 +204,7 @@ function loadData() {
     ITEMS.forEach(function (it) { bySku[it.code] = it; bySkuU[it.code.toUpperCase()] = it; if (it.active && it.category && CATS.indexOf(it.category) < 0) CATS.push(it.category); });
     loaded = true;
     return loadOrders();
-  }).then(function () { render(); hideLoader(); }).catch(function (e) { hideLoader(); app.textContent = ''; app.append(h('div', { class: 'banner bad' }, 'Could not load data: ' + errMsg(e))); });
+  }).then(function () { restoreLocal(); render(); hideLoader(); startAutosave(); }).catch(function (e) { hideLoader(); app.textContent = ''; app.append(h('div', { class: 'banner bad' }, 'Could not load data: ' + errMsg(e))); });
 }
 function loadUsers() {
   return sb.from('profiles').select('id,full_name,email,rep,is_admin').then(function (r) {
@@ -238,19 +238,35 @@ function saveDraft(btn) {
   saveWithRetry(fn).then(function (r) {
     if (btn) btn.disabled = false;
     if (r.error) { info('Draft not saved', 'Error ' + (r.error.code || '') + ': ' + errMsg(r.error)); return; }
-    draftId = (r.data && r.data.id) || draftId; loadOrders();
-    toast('💾 Draft saved. Finish it any time from New order → Your drafts.');
+    var nm = cust.name; resetOrder(); tab = 'new';
+    loadOrders().then(render); render(); window.scrollTo(0, 0);
+    toast('💾 Draft for ' + nm + ' saved. Open it any time from the Drafts tab.');
   });
 }
 function cancelMaking() {
+  var wasEditing = !!editing;
   var title = editing ? 'Stop editing?' : draftId ? 'Close this draft?' : 'Cancel this order?';
-  var msg = editing ? 'Your changes to ' + editing.so_number + ' will not be saved. The order stays as it was.'
-    : draftId ? 'Changes since your last "Save draft" will be lost. The saved draft stays in Your drafts.'
-    : 'Everything you entered for this order will be cleared. Nothing is saved.';
-  ask(title, msg, editing ? 'Stop editing' : draftId ? 'Close draft' : 'Cancel order', function () { resetOrder(); render(); window.scrollTo(0, 0); }, true);
+  var msg = editing ? 'Your changes will not be saved. The order stays as it was.'
+    : draftId ? 'Changes since your last "Save draft" will be lost. The saved draft stays in the Drafts tab.'
+    : 'Everything you entered for this order will be discarded. This cannot be undone.';
+  ask(title, msg, editing ? 'Yes, stop editing' : draftId ? 'Yes, close draft' : 'Yes, cancel it', function () { resetOrder(); if (wasEditing) tab = 'orders'; render(); window.scrollTo(0, 0); }, true);
+}
+function inProgress() { return !done && !editing && (cust || cartCount()); }
+function leaveCurrent(go) {
+  if (!inProgress()) { go(); return; }
+  modal(h('div', {}, h('h3', {}, 'You have an order in progress'),
+    h('p', {}, (cust ? cust.name : 'An order') + (cartCount() ? ' • ' + cartCount() + ' items' : '') + '. What should happen to it?'),
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:14px' },
+      h('button', { class: 'btn sec', onclick: closeModal }, 'Go back to it'),
+      h('button', { class: 'btn sec', style: 'color:var(--red2)', onclick: function () { closeModal(); resetOrder(); go(); } }, 'Discard it'),
+      cust ? h('button', { class: 'btn', onclick: function (e) {
+        e.target.disabled = true; var rec = draftRec();
+        var fn = draftId ? function () { return sb.from('orders').update(rec).eq('id', draftId).select().single(); } : function () { return sb.from('orders').insert(Object.assign({}, rec, { user_email: session.user.email })).select().single(); };
+        saveWithRetry(fn).then(function (r) { closeModal(); if (r.error) { info('Draft not saved', errMsg(r.error)); return; } toast('💾 Saved as a draft.'); resetOrder(); loadOrders().then(function () { go(); }); });
+      } }, 'Save it as a draft') : null)));
 }
 function loadDraft(d) {
-  resetOrder();
+  resetOrder(); tab = 'new';
   cust = custById[d.customer_id] || { id: d.customer_id, bill: d.bill_to, name: d.customer_name, manual: true };
   delDate = d.delivery_date ? String(d.delivery_date).slice(0, 10) : ''; notes = d.notes || ''; po = d.po || '';
   (d.lines || []).forEach(function (l) { var it = itemFor(l.sku); if (it) { cart[it.code] = l.qty; umSel[it.code] = String(l.um).toUpperCase(); } });
@@ -261,25 +277,59 @@ function deleteDraft(d) {
     sb.from('orders').delete().eq('id', d.id).then(function (r) { if (r.error) info('Could not delete', errMsg(r.error)); else { if (draftId === d.id) draftId = null; loadOrders().then(render); } });
   }, true);
 }
+function renderDrafts() {
+  if (inProgress()) app.append(h('div', { class: 'banner warn' }, 'You have an order in progress' + (cust ? ' for ' + cust.name : '') + '. ', h('button', { class: 'btn sec sm', style: 'margin-left:6px', onclick: function () { tab = 'new'; render(); } }, 'Back to it')));
+  var c = draftsCard();
+  app.append(c || h('div', { class: 'card empty' }, 'No drafts. While entering an order, tap "💾 Save draft" to park it here and start another one.'));
+}
 function draftsCard() {
   if (!DRAFTS.length) return null;
   return h('div', { class: 'card', style: 'border-left:4px solid var(--blue)' }, h('h2', { style: 'font-size:17px' }, '💾 Your drafts (' + DRAFTS.length + ')'),
     DRAFTS.map(function (d) {
       return h('div', { class: 'row', style: 'padding:8px 0;border-top:1px solid var(--line)' },
         h('div', { class: 'sp' }, h('b', {}, d.customer_name), h('div', { class: 'note' }, (d.lines || []).length + ' lines' + (d.delivery_date ? ' • delivery ' + fmtDate(d.delivery_date) : ' • no date yet') + ' • saved ' + new Date(d.updated_at || d.created_at).toLocaleString())),
-        h('button', { class: 'btn sm', onclick: function () { loadDraft(d); } }, 'Continue'),
+        h('button', { class: 'btn sm', onclick: function () { if (draftId === d.id && !done) { tab = 'new'; render(); return; } leaveCurrent(function () { var fresh = DRAFTS.filter(function (x) { return x.id === d.id; })[0] || d; loadDraft(fresh); }); } }, draftId === d.id ? 'Open (in progress)' : 'Continue'),
         h('button', { class: 'btn sec sm', onclick: function () { deleteDraft(d); } }, 'Delete'));
     }));
 }
+function shortWhen(t) { if (!t) return '?'; var d = new Date(t); return isNaN(d) ? '?' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
 function whoName(o) { var u = USERS[o.user_id]; return (u && (u.full_name || u.email)) || o.user_email || '?'; }
 function whoLabel(o) { var rep = o.rep || (USERS[o.user_id] && USERS[o.user_id].rep); return whoName(o) + (rep ? ' (' + rep + ')' : ''); }
 function itemFor(sku) { return bySku[sku] || bySkuU[String(sku || '').toUpperCase()]; }
 
+/* ---------- unfinished order kept in this browser ---------- */
+var restored = false, lastSnap = null, autoTimer = null;
+function lsKey() { return 'mod_draft_' + (session ? session.user.id : ''); }
+function snapshot() {
+  if (done || editing || !(cust || cartCount())) return '';
+  return JSON.stringify({ cust: cust, delDate: delDate, po: po, notes: notes, cart: cart, umSel: umSel, step: step, draftId: draftId, addSeq: addSeq, seqN: seqN });
+}
+function restoreLocal() {
+  var raw = null; try { raw = localStorage.getItem(lsKey()); } catch (e) {}
+  if (!raw) return;
+  try {
+    var d = JSON.parse(raw); if (!d || !(d.cust || (d.cart && Object.keys(d.cart).length))) return;
+    cust = d.cust && (custById[d.cust.id] || d.cust); delDate = d.delDate || ''; po = d.po || ''; notes = d.notes || '';
+    cart = {}; Object.keys(d.cart || {}).forEach(function (k) { if (bySku[k] && d.cart[k] > 0) cart[k] = d.cart[k]; });
+    umSel = d.umSel || {}; addSeq = d.addSeq || {}; seqN = d.seqN || 0; draftId = d.draftId || null;
+    step = cust ? Math.min(Math.max(+d.step || 1, 1), delDate ? 3 : 1) : 1; tab = 'new'; restored = true;
+    if (cust && delDate) warned[cust.id + '|' + delDate] = true;
+  } catch (e) {}
+}
+function startAutosave() {
+  lastSnap = snapshot();
+  clearInterval(autoTimer);
+  autoTimer = setInterval(function () {
+    var s = snapshot(); if (s === lastSnap) return; lastSnap = s;
+    try { if (s) localStorage.setItem(lsKey(), s); else localStorage.removeItem(lsKey()); } catch (e) {}
+  }, 700);
+}
+
 /* ---------- nav ---------- */
 function paintNav() {
   nav.textContent = '';
-  [['new', 'New order'], ['orders', perm('see_all_orders') ? 'All orders' : 'My orders'], ['catalog', 'Catalog']].concat(canAdminTab() ? [['admin', 'Admin']] : []).forEach(function (t) {
-    nav.append(h('button', { class: tab === t[0] ? 'on' : '', onclick: function () { tab = t[0]; if (t[0] === 'orders') loadOrders().then(render); render(); } }, t[1]));
+  [['new', 'New order'], ['drafts', 'Drafts' + (DRAFTS.length ? ' (' + DRAFTS.length + ')' : '')], ['orders', perm('see_all_orders') ? 'All orders' : 'My orders'], ['customers', 'Customers'], ['catalog', 'Catalog']].concat(canAdminTab() ? [['admin', 'Admin']] : []).forEach(function (t) {
+    nav.append(h('button', { class: tab === t[0] ? 'on' : '', onclick: function () { tab = t[0]; if (t[0] === 'orders' || t[0] === 'drafts') loadOrders().then(render); render(); } }, t[1]));
   });
 }
 var lastView = '';
@@ -287,15 +337,16 @@ function render() {
   if (!profile || profile.status !== 'approved') return;
   var view = tab + '|' + step + '|' + (done ? 'd' : '') + '|' + (tab === 'admin' ? adminTab : '');
   app.classList.toggle('anim', view !== lastView); lastView = view;
+  soFarPaint = null; itemsRefresh = null;
   paintNav(); app.textContent = ''; document.getElementById('cartbar').style.display = 'none';
   if (!loaded) { app.append(h('div', { class: 'empty' }, 'Loading…')); return; }
-  if (tab === 'new') renderNew(); else if (tab === 'orders') renderOrders(); else if (tab === 'catalog') renderCatalog(); else renderAdmin();
+  if (tab === 'new') renderNew(); else if (tab === 'orders') renderOrders(); else if (tab === 'catalog') renderCatalog(); else if (tab === 'drafts') renderDrafts(); else if (tab === 'customers') renderCustomers(); else renderAdmin();
 }
 
 /* ---------- NEW ORDER ---------- */
 function stepper() { return h('div', { class: 'steps' }, ['1 Customer', '2 Items', '3 Review'].map(function (t, i) { var n = i + 1; return h('div', { class: 'step' + (step === n ? ' on' : (step > n ? ' done' : '')) }, t); })); }
 function cartCount() { return Object.keys(cart).filter(function (k) { return cart[k] > 0; }).length; }
-function resetOrder() { draftId = null; cart = {}; umSel = {}; cust = null; delDate = ''; notes = ''; po = ''; editing = null; step = 1; done = null; catSel = ''; q = ''; custQ = ''; }
+function resetOrder() { restored = false; addSeq = {}; draftId = null; cart = {}; umSel = {}; cust = null; delDate = ''; notes = ''; po = ''; editing = null; step = 1; done = null; catSel = ''; q = ''; custQ = ''; }
 
 function renderNew() {
   if (done) return renderDone();
@@ -304,8 +355,10 @@ function renderNew() {
   if (draftId && !editing) app.append(h('div', { class: 'banner ok' }, '💾 Working on a saved draft. Submit it when it\'s ready.'));
   if (cust || cartCount()) app.append(h('div', { class: 'row', style: 'justify-content:flex-end;margin:-4px 0 10px' },
     editing ? null : h('button', { class: 'btn sec sm', onclick: function (e) { saveDraft(e.target); } }, '💾 Save draft'),
-    h('button', { class: 'btn sec sm', style: 'color:var(--red2);border-color:#f3c4c8', onclick: cancelMaking }, editing ? '✕ Stop editing' : '✕ Cancel order')));
-  if (step === 1 && !cust && !editing) { var dc = draftsCard(); if (dc) app.append(dc); }
+    step === 1 ? h('button', { class: 'btn sec sm', style: 'color:var(--red2);border-color:#f3c4c8', onclick: cancelMaking }, editing ? '✕ Stop editing' : '✕ Cancel order') : null));
+  if (restored && inProgress()) app.append(h('div', { class: 'banner ok' }, '↺ Your unfinished order was restored (' + (cust ? cust.name : 'no customer yet') + ', ' + cartCount() + ' items). ',
+    h('button', { class: 'btn sec sm', style: 'margin-left:6px', onclick: function () { resetOrder(); render(); window.scrollTo(0, 0); } }, 'Discard it and start over')));
+  if (step === 1 && !cust && !editing && DRAFTS.length) app.append(h('div', { class: 'banner ok' }, '💾 You have ' + DRAFTS.length + ' saved draft' + (DRAFTS.length === 1 ? '' : 's') + '. ', h('button', { class: 'btn sec sm', style: 'margin-left:6px', onclick: function () { tab = 'drafts'; render(); } }, 'Open Drafts')));
   if (step === 1) stepCustomer(); else if (step === 2) stepItems(); else stepReview();
 }
 function renderDone() {
@@ -450,23 +503,45 @@ function quickAdd(refresh) {
   qty.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); } });
   us.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   addBtn.onclick = add;
-  return h('div', { class: 'card quick' }, h('div', { class: 'note', style: 'margin-bottom:6px' }, '⚡ Quick add: code or name → Enter → quantity (1 is filled in) → Enter. Esc cancels.'), inp, list, qrow, msg);
+  var sfHead = h('div', { class: 'row', style: 'margin-bottom:4px' }, h('b', { class: 'sp' }, 'Order so far'), h('span', { class: 'note' }));
+  var sfList = h('div', { class: 'sflist' }), sf = h('div', { class: 'sofar' }, sfHead, sfList);
+  soFarPaint = function () {
+    var keys = Object.keys(cart).filter(function (k) { return cart[k] > 0; }).sort(function (a, b) { return (addSeq[b] || 0) - (addSeq[a] || 0); });
+    var tq = keys.reduce(function (a, k) { return a + cart[k]; }, 0);
+    sfHead.lastChild.textContent = keys.length + ' item' + (keys.length === 1 ? '' : 's') + ' • ' + tq + ' total quantity';
+    sfList.textContent = '';
+    if (!keys.length) { sfList.append(h('div', { class: 'note', style: 'padding:6px 2px' }, 'Nothing added yet.')); return; }
+    keys.forEach(function (k, i) {
+      var it = bySku[k] || { name: k };
+      sfList.append(h('div', { class: 'sfrow' + (i === 0 ? ' newest' : '') }, h('b', { class: 'sfq' }, cart[k]), h('span', { class: 'sfu' }, unitOf(k)),
+        h('span', { class: 'sp' }, it.name, h('small', { class: 'note' }, '  ' + k)),
+        h('button', { class: 'sfx', title: 'Remove', onclick: function () { setQty(k, 0); if (itemsRefresh) itemsRefresh(); } }, '✕')));
+    });
+  };
+  soFarPaint();
+  return h('div', { class: 'card quick' }, h('div', { class: 'note', style: 'margin-bottom:6px' }, '⚡ Quick add: code or name → Enter → quantity (1 is filled in) → Enter. Esc cancels.'), inp, list, qrow, msg, sf);
 }
 function stepItems() {
   var usual = usualFor(cust.id);
   if (!catSel) catSel = usual.length ? '__usual' : CATS[0];
-  app.append(h('div', { class: 'card', style: 'padding:10px 14px' }, h('div', { class: 'row' }, h('div', { class: 'sp' }, h('b', {}, cust.name), h('div', { class: 'note' }, 'Delivery ' + fmtDate(delDate))), h('button', { class: 'btn sec sm', onclick: function () { step = 1; render(); } }, '← Change'))));
+  app.append(h('div', { class: 'card', style: 'padding:10px 14px' }, h('div', { class: 'row' }, h('div', { class: 'sp' }, h('b', {}, cust.name), h('div', { class: 'note' }, 'Delivery ' + fmtDate(delDate))), h('button', { class: 'btn sec sm', onclick: function () { step = 1; render(); } }, '← Change'), h('button', { class: 'btn sec sm', style: 'color:var(--red2);border-color:#f3c4c8', onclick: cancelMaking }, editing ? '✕ Stop editing' : '✕ Cancel order'))));
   var list = h('div', {});
   app.append(quickAdd(function () { fillItems(list, usual); }));
   var search = h('input', { type: 'search', placeholder: '🔍 Search all products (name or code)…', value: q, oninput: function (e) { q = e.target.value; fillItems(list, usual); } });
-  var bar = h('div', { class: 'catbar' });
-  function chip(k, label) { return h('button', { class: 'chip' + (catSel === k && !q ? ' on' : ''), onclick: function () { catSel = k; q = ''; render(); } }, label); }
-  if (usual.length) bar.append(chip('__usual', '★ Usual'));
-  if (cartCount()) bar.append(chip('__cart', 'In order (' + cartCount() + ')'));
-  bar.append(chip('__all', 'All items'));
-  CATS.forEach(function (c) { bar.append(chip(c, c)); });
-  app.append(h('div', { class: 'sticky' }, search, bar), list);
+  var bar = h('div', { class: 'catbar' }), side = h('div', { class: 'catside' });
+  var counts = {}; ITEMS.forEach(function (it) { if (it.active) counts[it.category] = (counts[it.category] || 0) + 1; });
+  function pick(k) { catSel = k; q = ''; render(); }
+  function chip(k, label) { return h('button', { class: 'chip' + (catSel === k && !q ? ' on' : ''), onclick: function () { pick(k); } }, label); }
+  function srow(k, label, n) { return h('button', { class: 'catrow' + (catSel === k && !q ? ' on' : ''), onclick: function () { pick(k); } }, h('span', {}, label), n != null ? h('small', {}, n) : null); }
+  var all = ITEMS.filter(function (it) { return it.active; }).length;
+  if (usual.length) { bar.append(chip('__usual', '★ Usual')); side.append(srow('__usual', '★ Usual', usual.length)); }
+  if (cartCount()) { bar.append(chip('__cart', 'In order (' + cartCount() + ')')); side.append(srow('__cart', 'In order', cartCount())); }
+  bar.append(chip('__all', 'All items')); side.append(srow('__all', 'All items', all));
+  CATS.forEach(function (c) { bar.append(chip(c, c)); side.append(srow(c, c, counts[c] || 0)); });
+  itemsRefresh = function () { fillItems(list, usual); };
+  app.append(h('div', { class: 'itemsgrid' }, side, h('div', { class: 'itemsmain' }, h('div', { class: 'sticky' }, search, bar), list)));
   fillItems(list, usual); updateCartBar();
+  setTimeout(function () { var on = side.querySelector('.catrow.on'); if (on && on.scrollIntoView) { var top = on.offsetTop - side.clientHeight / 2; side.scrollTop = Math.max(0, top); } }, 0);
   if (window.innerWidth > 700) setTimeout(function () { var a = document.activeElement; if (!(a && a.matches && a.matches('input,textarea,select'))) { var qa = document.getElementById('qa'); if (qa) qa.focus(); } }, 50);
 }
 function fillItems(list, usual) {
@@ -480,11 +555,12 @@ function fillItems(list, usual) {
   arr.slice(0, 600).forEach(function (it) { list.append(itemRow(it)); });
   if (arr.length > 600) list.append(h('div', { class: 'empty' }, 'Showing the first 600 of ' + arr.length + '. Search or pick a category to narrow it down.'));
 }
-function setQty(sku, v) { v = Math.max(0, Math.min(9999, Math.floor(+v || 0))); if (v) cart[sku] = v; else delete cart[sku]; updateCartBar(); }
+var addSeq = {}, seqN = 0, itemsRefresh = null, soFarPaint = null;
+function setQty(sku, v) { v = Math.max(0, Math.min(9999, Math.floor(+v || 0))); if (v) { if (!cart[sku]) addSeq[sku] = ++seqN; cart[sku] = v; } else { delete cart[sku]; delete addSeq[sku]; } updateCartBar(); if (soFarPaint) soFarPaint(); }
 function unitPicker(it, after) {
   var opts = unitOpts(it);
   if (opts.length < 2) return h('span', { class: 'umfix' }, unitLabel(it, opts[0]));
-  return h('select', { class: 'umsel', 'aria-label': 'unit', onchange: function (e) { umSel[it.code] = e.target.value; if (after) after(); } },
+  return h('select', { class: 'umsel', 'aria-label': 'unit', onchange: function (e) { umSel[it.code] = e.target.value; if (soFarPaint) soFarPaint(); if (after) after(); } },
     opts.map(function (u) { return h('option', { value: u, selected: unitOf(it.code) === u }, unitLabel(it, u)); }));
 }
 function itemRow(it) {
@@ -526,6 +602,7 @@ function stepReview() {
   });
   c.append(tb);
   c.append(h('div', { class: 'row', style: 'margin-top:16px;justify-content:space-between' }, h('button', { class: 'btn sec', onclick: function () { step = 2; render(); } }, '← Add more items'),
+    h('div', { class: 'sp' }), h('button', { class: 'btn sec', style: 'color:var(--red2);border-color:#f3c4c8', onclick: cancelMaking }, editing ? '✕ Stop editing' : '✕ Cancel order'),
     h('button', { class: 'btn ok', id: 'submitbtn', disabled: !lines.length, onclick: submitOrder }, editing ? 'Save changes' : 'Submit order')));
   app.append(c);
 }
@@ -642,7 +719,7 @@ function orderCard(o) {
   var cb = (!canSelect() || (o.status === 'cancelled' && !perm('delete_orders'))) ? null : h('input', { type: 'checkbox', checked: !!oSel[o.id], onclick: function (e) { e.stopPropagation(); }, onchange: function (e) { if (e.target.checked) oSel[o.id] = true; else delete oSel[o.id]; render(); } });
   var card = h('div', { class: 'ord' + (o.status === 'cancelled' ? ' cx' : '') },
     h('div', { class: 'top', onclick: function () { oOpen[o.id] = !open; render(); } }, cb,
-      h('div', { class: 't' }, h('b', {}, o.customer_name), h('span', {}, o.so_number + ' • ' + o.lines.length + ' lines • by ' + whoLabel(o) + (o.po ? ' • PO ' + o.po : '') + (oFilter.sort !== 'date' ? ' • delivery ' + fmtDate(o.delivery_date) : ''))),
+      h('div', { class: 't' }, h('b', {}, o.customer_name), h('span', {}, o.so_number + ' • ' + o.lines.length + ' items • by ' + whoLabel(o) + (o.po ? ' • PO ' + o.po : '') + ' • entered ' + shortWhen(o.created_at) + (oFilter.sort !== 'date' ? ' • delivery ' + fmtDate(o.delivery_date) : ''))),
       h('div', { class: 'tags' }, st, pt, o.emailed_at ? h('span', { class: 'tag' }, '✉ EMAILED') : null)));
   if (open) {
     var tq = o.lines.reduce(function (a, l) { return a + (+l.qty || 0); }, 0);
@@ -825,6 +902,40 @@ function emailOrder(o, btn) {
     info('Email sent', 'Order ' + o.so_number + ' was emailed to: ' + ((r.data && r.data.to) || []).join(', '));
     loadOrders().then(render); render();
   });
+}
+
+/* ---------- CUSTOMERS ---------- */
+var cuQ = '', cuMine = null;
+function renderCustomers() {
+  if (cuMine === null) cuMine = !!profile.rep && !seesAll();
+  var list = h('div', {}), count = h('b', {});
+  var s = h('input', { type: 'search', placeholder: '🔍 Search name, code, address, province, phone or rep…', value: cuQ, oninput: function (e) { cuQ = e.target.value; fill(); } });
+  app.append(h('div', { class: 'sticky' }, s,
+    profile.rep && !seesAll() ? h('div', { class: 'chips' }, h('button', { class: 'chip' + (cuMine ? ' on' : ''), onclick: function () { cuMine = true; render(); } }, 'My customers (' + profile.rep + ')'), h('button', { class: 'chip' + (!cuMine ? ' on' : ''), onclick: function () { cuMine = false; render(); } }, 'All customers')) : null),
+    h('div', { class: 'row', style: 'margin:4px 2px 8px' }, count), list);
+  function fill() {
+    list.textContent = ''; var t = cuQ.trim().toLowerCase(), words = t ? t.split(/\s+/) : [];
+    var arr = CUSTS.filter(function (c) {
+      if (cuMine && profile.rep && !seesAll() && c.rep !== profile.rep) return false;
+      if (!words.length) return true;
+      var x = [c.name, c.id, c.bill, c.addr, c.prov, c.phone, c.contact, c.rep].join(' ').toLowerCase();
+      return words.every(function (w) { return x.indexOf(w) >= 0; });
+    });
+    count.textContent = arr.length + ' customer' + (arr.length === 1 ? '' : 's') + (arr.length > 400 ? ' (showing the first 400)' : '');
+    arr.slice(0, 400).forEach(function (c) {
+      var mine = ORDERS.filter(function (o) { return o.customer_id === c.id && o.status !== 'cancelled'; });
+      var last = mine[0];
+      list.append(h('div', { class: 'item', style: 'flex-wrap:wrap' },
+        h('div', { class: 'nm', style: 'min-width:220px' }, h('b', {}, c.name),
+          h('span', {}, ['Code ' + c.id, c.bill && c.bill !== c.id ? 'bill to ' + c.bill : '', c.rep ? 'rep ' + c.rep : ''].filter(Boolean).join(' • ')),
+          h('span', {}, [c.addr, c.prov].filter(Boolean).join(', ') || 'No address'),
+          (c.phone || c.contact) ? h('span', {}, [c.contact, c.phone].filter(Boolean).join(' • ')) : null,
+          last ? h('span', { class: 'note' }, mine.length + ' order' + (mine.length === 1 ? '' : 's') + ' you can see • last delivery ' + fmtDate(last.delivery_date)) : null),
+        h('button', { class: 'btn sm', onclick: function () { leaveCurrent(function () { resetOrder(); cust = c; tab = 'new'; step = 1; render(); window.scrollTo(0, 0); }); } }, '+ New order')));
+    });
+    if (!arr.length) list.append(h('div', { class: 'empty' }, 'No customers match.'));
+  }
+  fill();
 }
 
 /* ---------- CATALOG ---------- */
