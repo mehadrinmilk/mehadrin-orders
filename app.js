@@ -161,7 +161,31 @@ function renderPending() {
 
 /* ---------- data ---------- */
 function isAdmin() { return !!(profile && profile.is_admin); }
-function seesAll() { return isAdmin() || ['YF', 'OFFICE'].indexOf(String(profile && profile.rep || '').toUpperCase()) >= 0; }
+function perm(p) { return isAdmin() || !!(profile && profile.perms && profile.perms[p] === true); }
+function seesAll() { return perm('all_customers') || ['YF', 'OFFICE'].indexOf(String(profile && profile.rep || '').toUpperCase()) >= 0; }
+function canAdminTab() { return perm('manage_users') || perm('manage_settings') || perm('manage_products'); }
+function canSelect() { return perm('export') || perm('delete_orders'); }
+var PERMS = [
+  ['see_all_orders', 'See everyone\'s orders', 'Otherwise they only see orders they entered.'],
+  ['edit_all_orders', 'Edit / cancel anyone\'s orders', ''],
+  ['delete_orders', 'Delete orders', 'Permanently removes orders (for test or wrong orders).'],
+  ['export', 'Export for Fidelio & download many PDFs', ''],
+  ['all_customers', 'See all customers', 'Otherwise "My customers" (their rep code) is shown first.'],
+  ['manage_users', 'Approve / block users and set rep codes', ''],
+  ['manage_settings', 'Change who receives order emails', ''],
+  ['manage_products', 'Hide / show products', '']
+];
+var ROLES = {
+  rep: ['Rep', []],
+  office: ['Office', ['see_all_orders', 'edit_all_orders', 'export', 'all_customers']],
+  manager: ['Manager', ['see_all_orders', 'edit_all_orders', 'delete_orders', 'export', 'all_customers', 'manage_users', 'manage_settings', 'manage_products']]
+};
+function roleOf(u) {
+  if (u.is_admin) return 'admin';
+  var on = PERMS.map(function (p) { return p[0]; }).filter(function (k) { return u.perms && u.perms[k] === true; }).sort().join(',');
+  for (var r in ROLES) if (ROLES[r][1].slice().sort().join(',') === on) return r;
+  return 'custom';
+}
 function fetchAll(table, order) {
   var out = [], size = 1000;
   function page(from) {
@@ -189,8 +213,63 @@ function loadUsers() {
 }
 function loadOrders() {
   return sb.from('orders').select('*').order('created_at', { ascending: false }).limit(1000).then(function (r) {
-    if (r.error) throw r.error; ORDERS = r.data;
+    if (r.error) throw r.error;
+    var me = session && session.user.id;
+    DRAFTS = r.data.filter(function (o) { return o.status === 'draft' && o.user_id === me; });
+    ORDERS = r.data.filter(function (o) { return o.status !== 'draft'; });
   });
+}
+var DRAFTS = [], draftId = null;
+function toast(msg) {
+  var t = document.getElementById('toast'); if (!t) { t = h('div', { id: 'toast' }); document.body.append(t); }
+  t.textContent = msg; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove('show'); }, 2600);
+}
+function draftRec() {
+  return { customer_id: clean(cust.id), customer_name: clean(cust.name), bill_to: clean(cust.bill || cust.id), delivery_date: delDate || null,
+    po: clean(po) || null, notes: clean(notes) || null, lines: cartLines(), status: 'draft', updated_at: new Date().toISOString() };
+}
+function saveDraft(btn) {
+  if (!cust) { info('Pick a customer first', 'A draft needs a customer. Choose the customer, then save the draft.'); return; }
+  if (btn) btn.disabled = true;
+  var rec = draftRec();
+  var fn = draftId ? function () { return sb.from('orders').update(rec).eq('id', draftId).select().single(); }
+    : function () { return sb.from('orders').insert(Object.assign({}, rec, { user_email: session.user.email })).select().single(); };
+  saveWithRetry(fn).then(function (r) {
+    if (btn) btn.disabled = false;
+    if (r.error) { info('Draft not saved', 'Error ' + (r.error.code || '') + ': ' + errMsg(r.error)); return; }
+    draftId = (r.data && r.data.id) || draftId; loadOrders();
+    toast('💾 Draft saved. Finish it any time from New order → Your drafts.');
+  });
+}
+function cancelMaking() {
+  var title = editing ? 'Stop editing?' : draftId ? 'Close this draft?' : 'Cancel this order?';
+  var msg = editing ? 'Your changes to ' + editing.so_number + ' will not be saved. The order stays as it was.'
+    : draftId ? 'Changes since your last "Save draft" will be lost. The saved draft stays in Your drafts.'
+    : 'Everything you entered for this order will be cleared. Nothing is saved.';
+  ask(title, msg, editing ? 'Stop editing' : draftId ? 'Close draft' : 'Cancel order', function () { resetOrder(); render(); window.scrollTo(0, 0); }, true);
+}
+function loadDraft(d) {
+  resetOrder();
+  cust = custById[d.customer_id] || { id: d.customer_id, bill: d.bill_to, name: d.customer_name, manual: true };
+  delDate = d.delivery_date ? String(d.delivery_date).slice(0, 10) : ''; notes = d.notes || ''; po = d.po || '';
+  (d.lines || []).forEach(function (l) { var it = itemFor(l.sku); if (it) { cart[it.code] = l.qty; umSel[it.code] = String(l.um).toUpperCase(); } });
+  draftId = d.id; warned[d.customer_id + '|' + delDate] = true; step = delDate ? 2 : 1; render(); window.scrollTo(0, 0);
+}
+function deleteDraft(d) {
+  ask('Delete this draft?', d.customer_name + ' • ' + (d.lines || []).length + ' lines', 'Delete draft', function () {
+    sb.from('orders').delete().eq('id', d.id).then(function (r) { if (r.error) info('Could not delete', errMsg(r.error)); else { if (draftId === d.id) draftId = null; loadOrders().then(render); } });
+  }, true);
+}
+function draftsCard() {
+  if (!DRAFTS.length) return null;
+  return h('div', { class: 'card', style: 'border-left:4px solid var(--blue)' }, h('h2', { style: 'font-size:17px' }, '💾 Your drafts (' + DRAFTS.length + ')'),
+    DRAFTS.map(function (d) {
+      return h('div', { class: 'row', style: 'padding:8px 0;border-top:1px solid var(--line)' },
+        h('div', { class: 'sp' }, h('b', {}, d.customer_name), h('div', { class: 'note' }, (d.lines || []).length + ' lines' + (d.delivery_date ? ' • delivery ' + fmtDate(d.delivery_date) : ' • no date yet') + ' • saved ' + new Date(d.updated_at || d.created_at).toLocaleString())),
+        h('button', { class: 'btn sm', onclick: function () { loadDraft(d); } }, 'Continue'),
+        h('button', { class: 'btn sec sm', onclick: function () { deleteDraft(d); } }, 'Delete'));
+    }));
 }
 function whoName(o) { var u = USERS[o.user_id]; return (u && (u.full_name || u.email)) || o.user_email || '?'; }
 function whoLabel(o) { var rep = o.rep || (USERS[o.user_id] && USERS[o.user_id].rep); return whoName(o) + (rep ? ' (' + rep + ')' : ''); }
@@ -199,7 +278,7 @@ function itemFor(sku) { return bySku[sku] || bySkuU[String(sku || '').toUpperCas
 /* ---------- nav ---------- */
 function paintNav() {
   nav.textContent = '';
-  [['new', 'New order'], ['orders', isAdmin() ? 'All orders' : 'My orders'], ['catalog', 'Catalog']].concat(isAdmin() ? [['admin', 'Admin']] : []).forEach(function (t) {
+  [['new', 'New order'], ['orders', perm('see_all_orders') ? 'All orders' : 'My orders'], ['catalog', 'Catalog']].concat(canAdminTab() ? [['admin', 'Admin']] : []).forEach(function (t) {
     nav.append(h('button', { class: tab === t[0] ? 'on' : '', onclick: function () { tab = t[0]; if (t[0] === 'orders') loadOrders().then(render); render(); } }, t[1]));
   });
 }
@@ -216,12 +295,17 @@ function render() {
 /* ---------- NEW ORDER ---------- */
 function stepper() { return h('div', { class: 'steps' }, ['1 Customer', '2 Items', '3 Review'].map(function (t, i) { var n = i + 1; return h('div', { class: 'step' + (step === n ? ' on' : (step > n ? ' done' : '')) }, t); })); }
 function cartCount() { return Object.keys(cart).filter(function (k) { return cart[k] > 0; }).length; }
-function resetOrder() { cart = {}; umSel = {}; cust = null; delDate = ''; notes = ''; po = ''; editing = null; step = 1; done = null; catSel = ''; q = ''; custQ = ''; }
+function resetOrder() { draftId = null; cart = {}; umSel = {}; cust = null; delDate = ''; notes = ''; po = ''; editing = null; step = 1; done = null; catSel = ''; q = ''; custQ = ''; }
 
 function renderNew() {
   if (done) return renderDone();
   app.append(stepper());
   if (editing) app.append(h('div', { class: 'banner warn' }, 'Editing order ' + editing.so_number + '. Submit to save your changes.'));
+  if (draftId && !editing) app.append(h('div', { class: 'banner ok' }, '💾 Working on a saved draft. Submit it when it\'s ready.'));
+  if (cust || cartCount()) app.append(h('div', { class: 'row', style: 'justify-content:flex-end;margin:-4px 0 10px' },
+    editing ? null : h('button', { class: 'btn sec sm', onclick: function (e) { saveDraft(e.target); } }, '💾 Save draft'),
+    h('button', { class: 'btn sec sm', style: 'color:var(--red2);border-color:#f3c4c8', onclick: cancelMaking }, editing ? '✕ Stop editing' : '✕ Cancel order')));
+  if (step === 1 && !cust && !editing) { var dc = draftsCard(); if (dc) app.append(dc); }
   if (step === 1) stepCustomer(); else if (step === 2) stepItems(); else stepReview();
 }
 function renderDone() {
@@ -233,7 +317,7 @@ function renderDone() {
       h('button', { class: 'btn ok', onclick: function (e) { emailOrder(o, e.target); } }, o.emailed_at ? '✉ Email again' : '✉ Send by email')),
     h('div', { class: 'row', style: 'justify-content:center;margin-top:10px' },
       h('button', { class: 'btn sec', onclick: function () { resetOrder(); render(); } }, 'Enter another order'),
-      h('button', { class: 'btn sec', onclick: function () { resetOrder(); tab = 'orders'; render(); } }, isAdmin() ? 'See all orders' : 'See my orders'))));
+      h('button', { class: 'btn sec', onclick: function () { resetOrder(); tab = 'orders'; render(); } }, perm('see_all_orders') ? 'See all orders' : 'See my orders'))));
 }
 function dateChips() {
   var out = [], d = new Date(); d.setHours(12);
@@ -459,11 +543,13 @@ function submitOrder() {
     var now = new Date().toISOString();
     var rec = { customer_id: clean(cust.id), customer_name: clean(cust.name), bill_to: clean(cust.bill || cust.id), delivery_date: delDate, po: clean(po) || null, notes: clean(notes) || null, lines: lines, updated_at: now };
     if (editing) rec.edited_at = now;
+    if (draftId && !editing) { rec.status = 'new'; rec.created_at = now; }
     var fn = editing ? function () { return sb.from('orders').update(rec).eq('id', editing.id).select().single(); }
+      : draftId ? function () { return sb.from('orders').update(rec).eq('id', draftId).select().single(); }
       : function () { return sb.from('orders').insert(Object.assign({}, rec, { user_email: session.user.email })).select().single(); };
     saveWithRetry(fn).then(function (r) {
       if (r.error) { if (btn) btn.disabled = false; info('Could not save', 'The order was NOT saved.\n\nError ' + (r.error.code || '') + ': ' + errMsg(r.error) + '\n\nCheck your connection and try again.'); return; }
-      done = r.data; editing = null; cart = {}; umSel = {};
+      done = r.data; editing = null; draftId = null; cart = {}; umSel = {};
       loadOrders().then(render); render(); window.scrollTo(0, 0);
     });
   }
@@ -503,7 +589,7 @@ function visibleOrders() {
 }
 function renderOrders() {
   var list = visibleOrders();
-  var sel = list.filter(function (o) { return oSel[o.id] && o.status !== 'cancelled'; });
+  var sel = list.filter(function (o) { return oSel[o.id] && o.status !== 'cancelled'; }), selAny = list.filter(function (o) { return oSel[o.id]; });
   var search = h('input', { type: 'search', placeholder: '🔍 Search customer, order #, PO, rep, person, date or item…', value: oFilter.q,
     oninput: function (e) { oFilter.q = e.target.value; clearTimeout(window.__oq); window.__oq = setTimeout(function () { render(); var s = document.getElementById('oq'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 250); } });
   search.id = 'oq';
@@ -514,20 +600,22 @@ function renderOrders() {
       h('div', { style: 'min-width:150px;flex:1' }, h('label', { class: 'l', style: 'margin:0 0 4px' }, 'Delivery from'), h('input', { type: 'date', value: oFilter.from, onchange: function (e) { oFilter.from = e.target.value; render(); } })),
       sel_('Show', 'status', [['open', 'All active'], ['nopdf', 'PDF not downloaded yet'], ['pdf', 'PDF already downloaded'], ['new', 'Not yet exported'], ['cancelled', 'Cancelled'], ['all', 'Everything']]),
       sel_('Sort by', 'sort', [['date', 'Delivery date'], ['az', 'Customer A→Z'], ['za', 'Customer Z→A'], ['new', 'Order # high→low (last entered on top)'], ['old', 'Order # low→high (first entered on top)']]),
-      isAdmin() ? sel_('Entered by', 'who', [['', 'Everyone']].concat(Object.keys(people).map(function (k) { return [k, people[k]]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }))) : null,
-      isAdmin() ? h('label', { style: 'display:flex;gap:8px;align-items:center;padding-bottom:10px' }, h('input', { type: 'checkbox', checked: oFilter.mine, onchange: function (e) { oFilter.mine = e.target.checked; render(); } }), 'Only mine') : null)));
+      perm('see_all_orders') ? sel_('Entered by', 'who', [['', 'Everyone']].concat(Object.keys(people).map(function (k) { return [k, people[k]]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }))) : null,
+      perm('see_all_orders') ? h('label', { style: 'display:flex;gap:8px;align-items:center;padding-bottom:10px' }, h('input', { type: 'checkbox', checked: oFilter.mine, onchange: function (e) { oFilter.mine = e.target.checked; render(); } }), 'Only mine') : null)));
   var noPdf = list.filter(function (o) { return o.status !== 'cancelled' && pdfState(o) !== 'ok'; }).length;
   app.append(h('div', { class: 'row', style: 'margin-bottom:10px' },
-    h('b', { class: 'sp' }, list.length + ' order' + (list.length === 1 ? '' : 's') + ' · ' + noPdf + ' without PDF' + (isAdmin() ? ' · ' + sel.length + ' selected' : '')),
+    h('b', { class: 'sp' }, list.length + ' order' + (list.length === 1 ? '' : 's') + ' · ' + noPdf + ' without PDF' + (canSelect() ? ' · ' + selAny.length + ' selected' : '')),
     h('button', { class: 'btn sec sm', onclick: function () { loadOrders().then(render); } }, '↻ Refresh'),
     h('button', { class: 'btn sec sm', onclick: function () { showTotals = !showTotals; render(); } }, showTotals ? 'Hide totals' : 'Totals by item')));
-  if (isAdmin()) app.append(h('div', { class: 'row', style: 'margin-bottom:10px' },
+  if (canSelect()) app.append(h('div', { class: 'row', style: 'margin-bottom:10px' },
+    h('button', { class: 'btn sec sm', onclick: function () { list.forEach(function (o) { oSel[o.id] = true; }); render(); } }, 'Select all shown'),
     h('button', { class: 'btn sec sm', onclick: function () { list.forEach(function (o) { if (o.status === 'new') oSel[o.id] = true; }); render(); } }, 'Select all new'),
     h('button', { class: 'btn sec sm', onclick: function () { list.forEach(function (o) { if (o.status !== 'cancelled' && pdfState(o) !== 'ok') oSel[o.id] = true; }); render(); } }, 'Select no-PDF'),
     h('button', { class: 'btn sec sm', onclick: function () { oSel = {}; render(); } }, 'Clear'),
     h('div', { class: 'sp' }),
-    h('button', { class: 'btn sm', disabled: !sel.length, onclick: function () { downloadPdf(sel); } }, '⬇ PDFs (' + sel.length + ')'),
-    h('button', { class: 'btn sm', disabled: !sel.length, onclick: function () { exportOrders(sel); } }, '⬇ Export for Fidelio')));
+    perm('export') ? h('button', { class: 'btn sm', disabled: !sel.length, onclick: function () { downloadPdf(sel); } }, '⬇ PDFs (' + sel.length + ')') : null,
+    perm('export') ? h('button', { class: 'btn sm', disabled: !sel.length, onclick: function () { exportOrders(sel); } }, '⬇ Export for Fidelio') : null,
+    perm('delete_orders') ? h('button', { class: 'btn bad sm', disabled: !selAny.length, onclick: function () { deleteOrders(selAny); } }, '🗑 Delete (' + selAny.length + ')') : null));
   if (showTotals) app.append(totalsCard(sel.length ? sel : list.filter(function (o) { return o.status !== 'cancelled'; })));
   if (!list.length) { app.append(h('div', { class: 'empty' }, 'No orders here.')); return; }
   var lastD = null;
@@ -548,10 +636,10 @@ function totalsCard(list) {
   return h('div', { class: 'card' }, h('b', {}, 'Totals by item for ' + list.length + ' order' + (list.length === 1 ? '' : 's')), arr.length ? tb : h('div', { class: 'empty' }, 'Nothing to total.'));
 }
 function orderCard(o) {
-  var open = !!oOpen[o.id], ps = pdfState(o), mine = o.user_id === session.user.id, can = mine || isAdmin();
+  var open = !!oOpen[o.id], ps = pdfState(o), mine = o.user_id === session.user.id, can = mine || perm('edit_all_orders');
   var st = o.status === 'cancelled' ? h('span', { class: 'tag can' }, 'CANCELLED') : o.status === 'exported' ? h('span', { class: 'tag exp' }, 'EXPORTED') : h('span', { class: 'tag new' }, 'NEW');
   var pt = o.status === 'cancelled' ? null : ps === 'ok' ? h('span', { class: 'tag pdfok' }, 'PDF ✓') : ps === 'old' ? h('span', { class: 'tag pdfold' }, 'PDF outdated') : h('span', { class: 'tag pdfno' }, 'No PDF yet');
-  var cb = (o.status === 'cancelled' || !isAdmin()) ? null : h('input', { type: 'checkbox', checked: !!oSel[o.id], onclick: function (e) { e.stopPropagation(); }, onchange: function (e) { if (e.target.checked) oSel[o.id] = true; else delete oSel[o.id]; render(); } });
+  var cb = (!canSelect() || (o.status === 'cancelled' && !perm('delete_orders'))) ? null : h('input', { type: 'checkbox', checked: !!oSel[o.id], onclick: function (e) { e.stopPropagation(); }, onchange: function (e) { if (e.target.checked) oSel[o.id] = true; else delete oSel[o.id]; render(); } });
   var card = h('div', { class: 'ord' + (o.status === 'cancelled' ? ' cx' : '') },
     h('div', { class: 'top', onclick: function () { oOpen[o.id] = !open; render(); } }, cb,
       h('div', { class: 't' }, h('b', {}, o.customer_name), h('span', {}, o.so_number + ' • ' + o.lines.length + ' lines • by ' + whoLabel(o) + (o.po ? ' • PO ' + o.po : '') + (oFilter.sort !== 'date' ? ' • delivery ' + fmtDate(o.delivery_date) : ''))),
@@ -567,12 +655,27 @@ function orderCard(o) {
         o.status !== 'cancelled' && can ? h('button', { class: 'btn sec sm', onclick: function () { loadEdit(o); } }, '✎ Edit') : null,
         can ? (o.status !== 'cancelled'
           ? h('button', { class: 'btn sec sm', onclick: function () { ask('Cancel this order?', o.customer_name + ' • ' + o.so_number + (o.status === 'exported' ? '\n\nIt was already exported, so it must also be removed from Fidelio by hand.' : '') + (o.emailed_at ? '\n\nIt was already emailed, so let the office know.' : ''), 'Cancel order', function () { setStatus(o, 'cancelled'); }, true); } }, 'Cancel order')
-          : h('button', { class: 'btn sec sm', onclick: function () { setStatus(o, 'new'); } }, 'Restore')) : null),
+          : h('button', { class: 'btn sec sm', onclick: function () { setStatus(o, 'new'); } }, 'Restore')) : null,
+        perm('delete_orders') ? h('button', { class: 'btn bad sm', onclick: function () { deleteOrders([o]); } }, '🗑 Delete') : null),
       h('div', { class: 'note', style: 'margin:8px 0' }, o.lines.length + ' lines • ' + tq + ' total quantity • entered ' + new Date(o.created_at).toLocaleString() +
         (o.pdf_at ? ' • PDF ' + new Date(o.pdf_at).toLocaleString() : '') + (o.exported_at ? ' • exported ' + new Date(o.exported_at).toLocaleString() : '') + (o.emailed_at ? ' • emailed ' + new Date(o.emailed_at).toLocaleString() : '')),
       o.notes ? h('div', { class: 'banner warn' }, 'Note: ' + o.notes) : null, tb));
   }
   return card;
+}
+function deleteOrders(list) {
+  if (!list.length) return;
+  var exp = list.filter(function (o) { return o.status === 'exported'; }).length;
+  var names = list.slice(0, 8).map(function (o) { return '• ' + o.so_number + ' – ' + o.customer_name; }).join('\n') + (list.length > 8 ? '\n…and ' + (list.length - 8) + ' more' : '');
+  ask('Delete ' + list.length + ' order' + (list.length === 1 ? '' : 's') + ' for good?', names + '\n\nThis cannot be undone.' + (exp ? '\n\n' + exp + ' of them were already exported to Fidelio; deleting here does not remove them from Fidelio.' : ''),
+    'Delete permanently', function () {
+      var ids = list.map(function (o) { return o.id; });
+      sb.from('orders').delete().in('id', ids).select('id').then(function (r) {
+        if (r.error) { info('Could not delete', errMsg(r.error)); return; }
+        var n = (r.data || []).length; oSel = {}; loadOrders().then(render);
+        info('Deleted', n + ' order' + (n === 1 ? ' was' : 's were') + ' deleted.' + (n < ids.length ? '\n' + (ids.length - n) + ' could not be deleted (no permission).' : ''));
+      });
+    }, true);
 }
 function setStatus(o, s) {
   var p = { status: s, updated_at: new Date().toISOString() }; if (s === 'new') p.exported_at = null;
@@ -727,7 +830,7 @@ function emailOrder(o, btn) {
 /* ---------- CATALOG ---------- */
 function renderCatalog() {
   var list = h('div', {}), count = h('b', {});
-  var s = h('input', { type: 'search', placeholder: '🔍 Search code, name, pack size or category…', value: catQ, oninput: function (e) { catQ = e.target.value; fill(); } });
+  var s = h('input', { type: 'search', placeholder: '🔍 Search code, name, pack size, category or UPC…', value: catQ, oninput: function (e) { catQ = e.target.value; fill(); } });
   var bar = h('div', { class: 'catbar' });
   function chip(k, label) { return h('button', { class: 'chip' + (catCat === k ? ' on' : ''), onclick: function () { catCat = k; render(); } }, label); }
   bar.append(chip('', 'All'));
@@ -737,14 +840,15 @@ function renderCatalog() {
     list.textContent = ''; var t = catQ.trim().toLowerCase(), words = t ? t.split(/\s+/) : [];
     var arr = ITEMS.filter(function (it) {
       if (!it.active) return false; if (catCat && it.category !== catCat) return false;
-      if (!words.length) return true; var x = (it.code + ' ' + it.name + ' ' + (it.pack || '') + ' ' + (it.category || '')).toLowerCase();
+      if (!words.length) return true; var x = (it.code + ' ' + it.name + ' ' + (it.pack || '') + ' ' + (it.category || '') + ' ' + (it.unit_upc || '') + ' ' + (it.case_upc || '')).toLowerCase();
       return words.every(function (w) { return x.indexOf(w) >= 0; });
     });
     count.textContent = arr.length + ' item' + (arr.length === 1 ? '' : 's') + (arr.length > 400 ? ' (showing the first 400)' : '');
     arr.slice(0, 400).forEach(function (it) {
       list.append(h('div', { class: 'item' }, h('div', { class: 'nm' }, h('b', {}, it.name),
         h('span', {}, [it.code, it.pack, it.category].filter(Boolean).join(' • ')),
-        h('span', {}, 'Units: ' + unitOpts(it).map(function (u) { return unitLabel(it, u) + (u === defUnit(it) ? ' (default)' : ''); }).join(', ')), noteTag(it))));
+        h('span', {}, 'Units: ' + unitOpts(it).map(function (u) { return unitLabel(it, u) + (u === defUnit(it) ? ' (default)' : ''); }).join(', ')),
+        h('span', { class: 'upcs' }, 'Unit UPC: ' + (it.unit_upc || '—') + '   •   Case UPC: ' + (it.case_upc || '—')), noteTag(it))));
     });
     if (!arr.length) list.append(h('div', { class: 'empty' }, 'No items match.'));
   }
@@ -753,10 +857,12 @@ function renderCatalog() {
 
 /* ---------- ADMIN ---------- */
 function renderAdmin() {
-  app.append(h('div', { class: 'chips', style: 'margin-bottom:10px' }, [['users', 'Users'], ['emails', 'Order emails'], ['products', 'Hide / show products']].map(function (t) {
+  var tabs = [['users', 'Users & permissions', 'manage_users'], ['emails', 'Order emails', 'manage_settings'], ['products', 'Hide / show products', 'manage_products']].filter(function (t) { return perm(t[2]); });
+  if (!tabs.some(function (t) { return t[0] === adminTab; })) adminTab = tabs.length ? tabs[0][0] : '';
+  app.append(h('div', { class: 'chips', style: 'margin-bottom:10px' }, tabs.map(function (t) {
     return h('button', { class: 'chip' + (adminTab === t[0] ? ' on' : ''), onclick: function () { adminTab = t[0]; render(); } }, t[1]); })));
   var box = h('div', {}); app.append(box);
-  if (adminTab === 'users') adminUsers(box); else if (adminTab === 'emails') adminEmails(box); else adminProducts(box);
+  if (adminTab === 'users') adminUsers(box); else if (adminTab === 'emails') adminEmails(box); else if (adminTab === 'products') adminProducts(box);
 }
 function adminUsers(box) {
   box.append(h('div', { class: 'empty' }, 'Loading users…'));
@@ -766,17 +872,48 @@ function adminUsers(box) {
     var rows = r.data.sort(function (a, b) { return (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1); });
     var pend = rows.filter(function (x) { return x.status === 'pending'; }).length;
     box.append(h('div', { class: 'banner ' + (pend ? 'warn' : 'ok') }, pend ? pend + ' user' + (pend > 1 ? 's are' : ' is') + ' waiting for approval.' : 'No one is waiting for approval.'));
+    if (isAdmin()) box.append(h('div', { class: 'card', style: 'font-size:14px' }, h('b', {}, 'Ranks'),
+      h('div', { class: 'note', style: 'margin-top:4px' }, 'Rep: enters orders, sees only their own. • Office: sees and edits everyone\'s orders, exports to Fidelio, sees all customers. • Manager: Office + delete orders, approve users, order emails, products. • Admin: everything, including giving ranks and permissions. • Custom: pick the exact permissions with the boxes.')));
     rows.forEach(function (u) {
-      function upd(p) { sb.from('profiles').update(p).eq('id', u.id).then(function (x) { if (x.error) info('Could not update', errMsg(x.error)); else render(); }); }
+      function upd(p, done_) { sb.from('profiles').update(p).eq('id', u.id).then(function (x) { if (x.error) info('Could not update', errMsg(x.error)); else { Object.assign(u, p); if (USERS[u.id]) Object.assign(USERS[u.id], p); if (done_) done_(); else render(); } }); }
+      var self = u.id === session.user.id, role = roleOf(u);
       var rep = h('input', { type: 'text', value: u.rep || '', placeholder: 'Rep code', style: 'width:110px;padding:7px' });
-      var self = u.id === session.user.id;
-      box.append(h('div', { class: 'card' }, h('div', { class: 'row' },
-        h('div', { class: 'sp' }, h('b', {}, u.full_name || '(no name)'), ' ', h('span', { class: 'tag ' + (u.status === 'approved' ? 'exp' : u.status === 'pending' ? 'new' : 'can') }, u.status.toUpperCase()), u.is_admin ? h('span', { class: 'tag', style: 'margin-left:4px' }, 'ADMIN') : null,
+      var head = h('div', { class: 'row' },
+        h('div', { class: 'sp' }, h('b', {}, u.full_name || '(no name)'), ' ',
+          h('span', { class: 'tag ' + (u.status === 'approved' ? 'exp' : u.status === 'pending' ? 'new' : 'can') }, u.status.toUpperCase()), ' ',
+          u.status === 'approved' ? h('span', { class: 'tag', style: u.is_admin ? 'background:#fdeef0;color:#c9141f' : '' }, (role === 'admin' ? 'ADMIN' : role === 'custom' ? 'CUSTOM' : ROLES[role][0].toUpperCase())) : null,
           h('div', { class: 'note' }, u.email + ' • joined ' + new Date(u.created_at).toLocaleDateString())),
         u.status !== 'approved' ? h('button', { class: 'btn ok sm', onclick: function () { upd({ status: 'approved' }); } }, 'Approve') : null,
-        u.status !== 'blocked' && !self ? h('button', { class: 'btn sec sm', onclick: function () { ask('Block ' + (u.full_name || u.email) + '?', 'They will no longer be able to see customers or enter orders.', 'Block', function () { upd({ status: 'blocked', is_admin: false }); }, true); } }, u.status === 'pending' ? 'Reject' : 'Block') : null,
-        u.status === 'approved' && !self ? h('button', { class: 'btn sec sm', onclick: function () { var nm = u.full_name || u.email; if (u.is_admin) ask('Remove admin rights?', nm + ' will go back to a regular seller and only see their own orders.', 'Remove admin', function () { upd({ is_admin: false }); }, true); else ask('Make ' + nm + ' an admin?', 'They will see all orders and be able to approve users, give admin rights, change the order email list and edit products.', 'Make admin', function () { upd({ is_admin: true }); }); } }, u.is_admin ? 'Remove admin' : 'Make admin') : null),
-        h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'note' }, 'Rep code (shows "My customers"):'), rep, h('button', { class: 'btn sec sm', onclick: function () { upd({ rep: rep.value.trim().toUpperCase() || null }); } }, 'Save'))));
+        u.status !== 'blocked' && !self ? h('button', { class: 'btn sec sm', onclick: function () { ask('Block ' + (u.full_name || u.email) + '?', 'They will no longer be able to see customers or enter orders.', 'Block', function () { upd({ status: 'blocked', is_admin: false }); }, true); } }, u.status === 'pending' ? 'Reject' : 'Block') : null);
+      var card = h('div', { class: 'card' }, head,
+        h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'note' }, 'Rep code:'), rep, h('button', { class: 'btn sec sm', onclick: function () { upd({ rep: clean(rep.value).toUpperCase() || null }); } }, 'Save')));
+      if (u.status === 'approved' && isAdmin() && !self) {
+        var rs = h('select', { style: 'width:auto;padding:8px', onchange: function (e) {
+          var v = e.target.value, nm = u.full_name || u.email;
+          if (v === 'custom') { role = 'custom'; paintPerms(true); return; }
+          if (v === 'admin') { ask('Make ' + nm + ' an admin?', 'They will be able to do everything, including giving ranks and permissions to others.', 'Make admin', function () { upd({ is_admin: true }); }, false); e.target.value = role; return; }
+          var p = {}; ROLES[v][1].forEach(function (k) { p[k] = true; });
+          upd({ is_admin: false, perms: p });
+        } }, [['rep', 'Rep'], ['office', 'Office'], ['manager', 'Manager'], ['admin', 'Admin'], ['custom', 'Custom']].map(function (x) { return h('option', { value: x[0], selected: role === x[0] }, x[1]); }));
+        var permBox = h('div', {});
+        function paintPerms(show) {
+          permBox.textContent = '';
+          if (u.is_admin) { permBox.append(h('div', { class: 'note', style: 'margin-top:6px' }, 'Admins have every permission.')); return; }
+          if (!show) { permBox.append(h('button', { class: 'btn sec sm', style: 'margin-top:8px', onclick: function () { paintPerms(true); } }, 'Show permissions')); return; }
+          PERMS.forEach(function (p) {
+            var cb = h('input', { type: 'checkbox', checked: !!(u.perms && u.perms[p[0]] === true), onchange: function (e) {
+              var np = Object.assign({}, u.perms || {}); if (e.target.checked) np[p[0]] = true; else delete np[p[0]];
+              upd({ perms: np }, function () { render(); });
+            } });
+            permBox.append(h('label', { class: 'permrow' }, cb, h('span', {}, h('b', {}, p[1]), p[2] ? h('span', { class: 'note' }, ' – ' + p[2]) : null)));
+          });
+        }
+        card.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'note' }, 'Rank:'), rs), permBox);
+        paintPerms(role === 'custom');
+      } else if (u.status === 'approved' && !isAdmin()) {
+        card.append(h('div', { class: 'note', style: 'margin-top:6px' }, 'Only admins can change ranks and permissions.'));
+      }
+      box.append(card);
     });
   });
 }
