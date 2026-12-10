@@ -172,11 +172,13 @@ function isAdmin() { return !!(profile && profile.is_admin); }
 function perm(p) { return isAdmin() || !!(profile && profile.perms && profile.perms[p] === true); }
 function seesAll() { return perm('all_customers') || ['YF', 'OFFICE'].indexOf(String(profile && profile.rep || '').toUpperCase()) >= 0; }
 function canAdminTab() { return perm('manage_users') || perm('manage_settings') || perm('manage_products'); }
+function canPdf() { return perm('download_pdf') || perm('export'); }
 function canSelect() { return perm('export') || perm('delete_orders'); }
 var PERMS = [
   ['see_all_orders', 'See everyone\'s orders', 'Otherwise they only see orders they entered.'],
   ['edit_all_orders', 'Edit / cancel anyone\'s orders', ''],
   ['delete_orders', 'Delete orders', 'Permanently removes orders (for test or wrong orders).'],
+  ['download_pdf', 'Download order PDFs', 'Without this, reps can only send their order by email.'],
   ['export', 'Export for Fidelio & download many PDFs', ''],
   ['all_customers', 'See all customers', 'Otherwise "My customers" (their rep code) is shown first.'],
   ['manage_users', 'Approve / block users and set rep codes', ''],
@@ -185,8 +187,8 @@ var PERMS = [
 ];
 var ROLES = {
   rep: ['Rep', []],
-  office: ['Office', ['see_all_orders', 'edit_all_orders', 'export', 'all_customers']],
-  manager: ['Manager', ['see_all_orders', 'edit_all_orders', 'delete_orders', 'export', 'all_customers', 'manage_users', 'manage_settings', 'manage_products']]
+  office: ['Office', ['see_all_orders', 'edit_all_orders', 'download_pdf', 'export', 'all_customers']],
+  manager: ['Manager', ['see_all_orders', 'edit_all_orders', 'delete_orders', 'download_pdf', 'export', 'all_customers', 'manage_users', 'manage_settings', 'manage_products']]
 };
 function roleOf(u) {
   if (u.is_admin) return 'admin';
@@ -376,7 +378,7 @@ function renderDone() {
   app.append(h('div', { class: 'card big' }, h('div', { class: 'ck' }, '✓'), h('h2', {}, 'Order submitted'),
     h('p', {}, o.customer_name + ' • delivery ' + fmtDate(o.delivery_date)), h('p', { class: 'note' }, 'Order ' + o.so_number + ' • ' + o.lines.length + ' lines'),
     h('div', { class: 'row', style: 'justify-content:center;margin-top:12px' },
-      h('button', { class: 'btn', onclick: function () { downloadPdf([o]); } }, '⬇ Download PDF'),
+      canPdf() ? h('button', { class: 'btn', onclick: function () { downloadPdf([o]); } }, '⬇ Download PDF') : null,
       h('button', { class: 'btn ok', onclick: function (e) { emailOrder(o, e.target); } }, o.emailed_at ? '✉ Email again' : '✉ Send by email')),
     h('div', { class: 'row', style: 'justify-content:center;margin-top:10px' },
       h('button', { class: 'btn sec', onclick: function () { resetOrder(); render(); } }, 'Enter another order'),
@@ -735,7 +737,7 @@ function totalsCard(list) {
 function orderCard(o) {
   var open = !!oOpen[o.id], ps = pdfState(o), mine = o.user_id === session.user.id, can = mine || perm('edit_all_orders');
   var st = o.status === 'cancelled' ? h('span', { class: 'tag can' }, 'CANCELLED') : o.status === 'exported' ? h('span', { class: 'tag exp' }, 'EXPORTED') : h('span', { class: 'tag new' }, 'NEW');
-  var pt = o.status === 'cancelled' ? null : ps === 'ok' ? h('span', { class: 'tag pdfok' }, 'PDF ✓') : ps === 'old' ? h('span', { class: 'tag pdfold' }, 'PDF outdated') : h('span', { class: 'tag pdfno' }, 'No PDF yet');
+  var pt = (o.status === 'cancelled' || !canPdf()) ? null : ps === 'ok' ? h('span', { class: 'tag pdfok' }, 'PDF ✓') : ps === 'old' ? h('span', { class: 'tag pdfold' }, 'PDF outdated') : h('span', { class: 'tag pdfno' }, 'No PDF yet');
   var cb = (!canSelect() || (o.status === 'cancelled' && !perm('delete_orders'))) ? null : h('input', { type: 'checkbox', checked: !!oSel[o.id], onclick: function (e) { e.stopPropagation(); }, onchange: function (e) { if (e.target.checked) oSel[o.id] = true; else delete oSel[o.id]; render(); } });
   var card = h('div', { class: 'ord' + (o.status === 'cancelled' ? ' cx' : '') },
     h('div', { class: 'top', onclick: function () { oOpen[o.id] = !open; render(); } }, cb,
@@ -747,7 +749,7 @@ function orderCard(o) {
     sortedLines(o.lines).forEach(function (l) { tb.append(h('tr', {}, h('td', {}, l.name, h('div', { class: 'note' }, l.sku + (l.pack ? ' • ' + packFor(l.pack, l.um) : ''))), h('td', { class: 'n' }, l.qty + ' ' + unitLabel(itemFor(l.sku), l.um)))); });
     card.append(h('div', { class: 'body' },
       h('div', { class: 'row oacts' },
-        h('button', { class: 'btn sec sm', onclick: function () { downloadPdf([o]); } }, '⬇ PDF'),
+        canPdf() ? h('button', { class: 'btn sec sm', onclick: function () { downloadPdf([o]); } }, '⬇ PDF') : null,
         o.status !== 'cancelled' ? h('button', { class: 'btn sec sm', onclick: function (e) { emailOrder(o, e.target); } }, o.emailed_at ? '✉ Email again' : '✉ Email') : null,
         o.status !== 'cancelled' && can ? h('button', { class: 'btn sec sm', onclick: function () { loadEdit(o); } }, '✎ Edit') : null,
         can ? (o.status !== 'cancelled'
@@ -1004,7 +1006,7 @@ function adminUsers(box) {
     var pend = rows.filter(function (x) { return x.status === 'pending'; }).length;
     box.append(h('div', { class: 'banner ' + (pend ? 'warn' : 'ok') }, pend ? pend + ' user' + (pend > 1 ? 's are' : ' is') + ' waiting for approval.' : 'No one is waiting for approval.'));
     if (isAdmin()) box.append(h('div', { class: 'card', style: 'font-size:14px' }, h('b', {}, 'Ranks'),
-      h('div', { class: 'note', style: 'margin-top:4px' }, 'Rep: enters orders, sees only their own. • Office: sees and edits everyone\'s orders, exports to Fidelio, sees all customers. • Manager: Office + delete orders, approve users, order emails, products. • Admin: everything, including giving ranks and permissions. • Custom: pick the exact permissions with the boxes.')));
+      h('div', { class: 'note', style: 'margin-top:4px' }, 'Rep: enters orders, sees only their own, sends them by email (no PDF download). • Office: sees and edits everyone\'s orders, downloads PDFs, exports to Fidelio, sees all customers. • Manager: Office + delete orders, approve users, order emails, products. • Admin: everything, including giving ranks and permissions. • Custom: pick the exact permissions with the boxes.')));
     rows.forEach(function (u) {
       function upd(p, done_) { sb.from('profiles').update(p).eq('id', u.id).then(function (x) { if (x.error) info('Could not update', errMsg(x.error)); else { Object.assign(u, p); if (USERS[u.id]) Object.assign(USERS[u.id], p); if (done_) done_(); else render(); } }); }
       var self = u.id === session.user.id, role = roleOf(u);
