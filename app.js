@@ -425,49 +425,49 @@ function makePdf(o) {
   function fit(t, w) { t = String(t || ''); while (t.length > 1 && doc.getTextWidth(t) > w) t = t.slice(0, -1); return t; }
 
   function firstHeader() {
-    doc.setFillColor(11, 42, 74); doc.roundedRect(M, M, IW, 56, 5, 5, 'F');
-    font('bold', 19, [255, 255, 255]); doc.text('Sales Order', M + 14, M + 26);
-    font('bold', 15, [255, 255, 255]); doc.text(String(o.so_number), W - M - 14, M + 26, { align: 'right' });
-    font('normal', 9, [185, 205, 227]); doc.text(CONFIG.company || '', M + 14, M + 43); doc.text('Entered ' + enteredTxt, W - M - 14, M + 43, { align: 'right' });
-    var y = M + 66, bw = (IW - 10) / 2, bh = 66;
+    font('bold', 20, [0, 0, 0]); doc.text('Sales Order', M, M + 22);
+    font('bold', 16, [0, 0, 0]); doc.text(String(o.so_number), W - M, M + 22, { align: 'right' });
+    font('normal', 9.5, [40, 40, 40]); doc.text(CONFIG.company || '', M, M + 38); doc.text('Entered ' + enteredTxt, W - M, M + 38, { align: 'right' });
+    doc.setDrawColor(0, 0, 0); doc.setLineWidth(1.2); doc.line(M, M + 48, W - M, M + 48); doc.setLineWidth(0.5);
+    var y = M + 58, bw = (IW - 10) / 2, bh = 66;
     [[M, [255, 255, 255], 'CUSTOMER', o.customer_name, ['Code ' + o.customer_id + (o.bill_to && o.bill_to !== o.customer_id ? ' (bill to ' + o.bill_to + ')' : ''), [c.addr, c.prov].filter(Boolean).join(', '), [c.phone, c.contact].filter(Boolean).join(' • ')]],
-     [M + bw + 10, [232, 241, 251], 'DELIVERY DATE', deliv, ['Entered by: ' + (o.user_email || ''), o.po ? 'Customer PO: ' + o.po : '', 'Sales order: ' + o.so_number]]].forEach(function (b) {
-      doc.setFillColor(b[1][0], b[1][1], b[1][2]); doc.setDrawColor(221, 227, 234); doc.roundedRect(b[0], y, bw, bh, 4, 4, 'FD');
-      font('bold', 7, [102, 112, 133]); doc.text(b[2], b[0] + 9, y + 12);
-      font('bold', 11, [23, 33, 46]); doc.text(fit(b[3], bw - 18), b[0] + 9, y + 26);
-      font('normal', 8.5, [71, 84, 103]); var yy = y + 38; b[4].filter(Boolean).forEach(function (s) { doc.text(fit(s, bw - 18), b[0] + 9, yy); yy += 10; });
+     [M + bw + 10, [255, 255, 255], 'DELIVERY DATE', deliv, ['Entered by: ' + (o.user_email || ''), o.po ? 'Customer PO: ' + o.po : '', 'Sales order: ' + o.so_number]]].forEach(function (b) {
+      doc.setFillColor(b[1][0], b[1][1], b[1][2]); doc.setDrawColor(120, 120, 120); doc.roundedRect(b[0], y, bw, bh, 4, 4, 'FD');
+      font('bold', 7, [70, 70, 70]); doc.text(b[2], b[0] + 9, y + 12);
+      font('bold', 11, [0, 0, 0]); doc.text(fit(b[3], bw - 18), b[0] + 9, y + 26);
+      font('normal', 8.5, [30, 30, 30]); var yy = y + 38; b[4].filter(Boolean).forEach(function (s) { doc.text(fit(s, bw - 18), b[0] + 9, yy); yy += 10; });
     });
     y += bh + 8;
     if (o.notes) {
-      font('bold', 9.5, [107, 66, 0]); var nl = doc.splitTextToSize('Note: ' + o.notes, IW - 20), nh = nl.length * 12 + 7;
-      doc.setFillColor(255, 243, 220); doc.rect(M, y, IW, nh, 'F'); doc.setFillColor(178, 107, 0); doc.rect(M, y, 3, nh, 'F');
+      font('bold', 9.5, [0, 0, 0]); var nl = doc.splitTextToSize('Note: ' + o.notes, IW - 20), nh = nl.length * 12 + 7;
+      doc.setFillColor(230, 230, 230); doc.rect(M, y, IW, nh, 'F'); doc.setFillColor(0, 0, 0); doc.rect(M, y, 3, nh, 'F');
       doc.text(nl, M + 10, y + 12.5); y += nh + 8;
     }
     return y;
   }
   function contHeader() {
-    doc.setFillColor(11, 42, 74); doc.rect(M, M, IW, 20, 'F');
-    font('bold', 10, [255, 255, 255]);
+    font('bold', 10, [0, 0, 0]);
     doc.text(fit(o.customer_name, IW / 2 - 40), M + 10, M + 14);
     doc.text('Delivery ' + deliv, W / 2 + 40, M + 14, { align: 'center' });
     doc.text('SO ' + o.so_number, W - M - 10, M + 14, { align: 'right' });
+    doc.setDrawColor(0, 0, 0); doc.setLineWidth(1); doc.line(M, M + 20, W - M, M + 20); doc.setLineWidth(0.5);
     return M + 28;
   }
   function tableHead(y) {
-    doc.setFillColor(11, 42, 74); doc.rect(M, y, IW, 16, 'F'); font('bold', 8, [255, 255, 255]);
+    doc.setFillColor(200, 200, 200); doc.rect(M, y, IW, 16, 'F'); font('bold', 8.5, [0, 0, 0]);
     var x = M; cols.forEach(function (cl) { if (cl[2] === 'c') doc.text(cl[0], x + cl[1] / 2, y + 11, { align: 'center' }); else doc.text(cl[0], x + 5, y + 11); x += cl[1]; });
     return y + 16;
   }
   var bottom = H - M - 30, y = tableHead(firstHeader());
   o.lines.forEach(function (l, i) {
     if (y + ROW > bottom) { doc.addPage(); y = tableHead(contHeader()); }
-    if (i % 2) { doc.setFillColor(247, 249, 251); doc.rect(M, y, IW, ROW, 'F'); }
-    doc.setDrawColor(228, 232, 237); doc.setLineWidth(0.5); doc.line(M, y + ROW, W - M, y + ROW);
+    if (i % 2) { doc.setFillColor(225, 225, 225); doc.rect(M, y, IW, ROW, 'F'); }
+    doc.setDrawColor(170, 170, 170); doc.setLineWidth(0.5); doc.line(M, y + ROW, W - M, y + ROW);
     var mid = y + ROW / 2, x = M, vals = ['', String(l.qty), String(l.um || '').toUpperCase(), l.name, l.sku, l.pack || ''];
     cols.forEach(function (cl, k) {
-      if (k === 0) { doc.setDrawColor(71, 84, 103); doc.setLineWidth(0.7); doc.line(x + 6, y + ROW - 3.5, x + cl[1] - 6, y + ROW - 3.5); doc.setLineWidth(0.5); }
+      if (k === 0) { doc.setDrawColor(0, 0, 0); doc.setLineWidth(0.7); doc.line(x + 6, y + ROW - 3.5, x + cl[1] - 6, y + ROW - 3.5); doc.setLineWidth(0.5); }
       else {
-        if (k === 1 || k === 2) font('bold', k === 1 ? 11 : 9, [23, 33, 46]); else if (k === 4) font('bold', 8.5, [23, 33, 46]); else font('normal', 9, [23, 33, 46]);
+        if (k === 1 || k === 2) font('bold', k === 1 ? 11 : 9, [0, 0, 0]); else if (k === 4) font('bold', 8.5, [0, 0, 0]); else font('normal', 9, [0, 0, 0]);
         var v = fit(vals[k], cl[1] - 8);
         if (cl[2] === 'c') doc.text(v, x + cl[1] / 2, mid + 3.5, { align: 'center' }); else doc.text(v, x + 5, mid + 3.5);
       }
@@ -477,11 +477,11 @@ function makePdf(o) {
   });
   var tq = o.lines.reduce(function (a, l) { return a + (+l.qty || 0); }, 0);
   if (y + 60 > bottom) { doc.addPage(); y = contHeader(); }
-  font('bold', 10, [23, 33, 46]); doc.text(o.lines.length + ' lines    ' + tq + ' total quantity', W - M, y + 16, { align: 'right' });
-  doc.text('Order prepared by:', M, y + 44); doc.setDrawColor(71, 84, 103); doc.setLineWidth(0.8); doc.line(M + 100, y + 46, M + 320, y + 46);
+  font('bold', 10, [0, 0, 0]); doc.text(o.lines.length + ' lines    ' + tq + ' total quantity', W - M, y + 16, { align: 'right' });
+  doc.text('Order prepared by:', M, y + 44); doc.setDrawColor(0, 0, 0); doc.setLineWidth(0.8); doc.line(M + 100, y + 46, M + 320, y + 46);
   var n = doc.internal.getNumberOfPages();
-  for (var p = 1; p <= n; p++) { doc.setPage(p); doc.setDrawColor(228, 232, 237); doc.setLineWidth(0.5); doc.line(M, H - M - 12, W - M, H - M - 12);
-    font('normal', 8, [102, 112, 133]); doc.text(o.so_number + ' • ' + o.customer_name, M, H - M); doc.text('Page ' + p + ' of ' + n, W - M, H - M, { align: 'right' }); }
+  for (var p = 1; p <= n; p++) { doc.setPage(p); doc.setDrawColor(150, 150, 150); doc.setLineWidth(0.5); doc.line(M, H - M - 12, W - M, H - M - 12);
+    font('normal', 8, [60, 60, 60]); doc.text(o.so_number + ' • ' + o.customer_name, M, H - M); doc.text('Page ' + p + ' of ' + n, W - M, H - M, { align: 'right' }); }
   return doc;
 }
 function downloadPdf(o) { try { makePdf(o).save(pdfName(o)); } catch (e) { info('PDF problem', errMsg(e)); } }
