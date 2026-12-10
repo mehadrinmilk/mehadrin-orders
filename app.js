@@ -22,7 +22,7 @@ function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + p
 function parseD(s) { var p = String(s).slice(0, 10).split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
 function fmtDate(s) { return s ? parseD(s).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : ''; }
 function fmtLong(s) { return s ? parseD(s).toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : ''; }
-function unitOpts(it) { return it && it.um === 'CS' ? ['UN', 'CS'] : [(it && it.um) || 'UN']; }
+function unitOpts(it) { return it && it.um === 'CS' ? ['CS', 'UN'] : [(it && it.um) || 'UN']; }
 function unitOf(sku) { var o = unitOpts(bySku[sku]); return o.indexOf(umSel[sku]) >= 0 ? umSel[sku] : o[0]; }
 function errMsg(e) { return (e && (e.message || e.error_description)) || String(e); }
 
@@ -273,6 +273,7 @@ function stepItems() {
   function chip(k, label) { return h('button', { class: 'chip' + (catSel === k && !q ? ' on' : ''), onclick: function () { catSel = k; q = ''; render(); } }, label); }
   if (usual.length) bar.append(chip('__usual', '★ Usual'));
   if (cartCount()) bar.append(chip('__cart', 'In order (' + cartCount() + ')'));
+  bar.append(chip('__all', 'All items'));
   CATS.forEach(function (c) { bar.append(chip(c, c)); });
   app.append(h('div', { class: 'sticky' }, search, bar), list);
   fillItems(list, usual); updateCartBar();
@@ -282,6 +283,7 @@ function fillItems(list, usual) {
   if (t) { var words = t.split(/\s+/); arr = ITEMS.filter(function (it) { if (!it.active) return false; var s = (it.name + ' ' + it.code + ' ' + (it.category || '')).toLowerCase(); return words.every(function (w) { return s.indexOf(w) >= 0; }); }).slice(0, 150); }
   else if (catSel === '__usual') arr = usual.map(function (s) { return bySku[s]; });
   else if (catSel === '__cart') arr = Object.keys(cart).filter(function (k) { return cart[k] > 0; }).map(function (s) { return bySku[s]; }).filter(Boolean);
+  else if (catSel === '__all') arr = ITEMS.filter(function (it) { return it.active; });
   else arr = ITEMS.filter(function (it) { return it.active && it.category === catSel; });
   if (!arr.length) list.append(h('div', { class: 'empty' }, t ? 'No product matches "' + q + '".' : 'Nothing here.'));
   arr.forEach(function (it) { list.append(itemRow(it)); });
@@ -551,7 +553,7 @@ function adminEmails(box) {
 var pq = '';
 function adminProducts(box) {
   var list = h('div', {});
-  box.append(h('div', { class: 'card' }, h('h2', {}, 'Products'), h('p', { class: 'note' }, 'Fix the unit or pack size, or hide a product from sellers. Unit CS lets sellers choose UN or CS (UN first); any other unit is the only choice. Changes apply to new orders.'),
+  box.append(h('div', { class: 'card' }, h('h2', {}, 'Products'), h('p', { class: 'note' }, 'Fix the unit or pack size, or hide a product from sellers. Unit CS lets sellers choose CS or UN (CS first); any other unit is the only choice. Changes apply to new orders.'),
     h('input', { type: 'search', placeholder: 'Search products…', value: pq, oninput: function (e) { pq = e.target.value; fill(); } })), list);
   function fill() {
     list.textContent = ''; var t = pq.trim().toLowerCase(), n = 0;
