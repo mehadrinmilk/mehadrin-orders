@@ -416,7 +416,7 @@ function makePdf(o) {
   var J = window.jspdf; if (!J || !J.jsPDF) throw new Error('The PDF tool did not load. Check your internet connection and reload the page.');
   var doc = new J.jsPDF({ unit: 'pt', format: 'letter' }), W = 612, H = 792, M = 30, ROW = 17, IW = W - 2 * M;
   var c = custById[o.customer_id] || {};
-  var cols = [['Picked', 38, 'c'], ['Qty', 34, 'c'], ['Unit', 32, 'c'], ['Product description', 0, 'l'], ['Item code', 80, 'l'], ['Pack', 80, 'l']];
+  var cols = [['Picked', 58, 'c'], ['Qty', 34, 'c'], ['Unit', 32, 'c'], ['Product description', 0, 'l'], ['Item code', 80, 'l'], ['Pack', 80, 'l']];
   cols[3][1] = IW - cols.reduce(function (a, x) { return a + x[1]; }, 0);
   var entered = new Date(o.created_at || Date.now());
   var enteredTxt = entered.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' }) + '  ' + entered.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
@@ -465,7 +465,7 @@ function makePdf(o) {
     doc.setDrawColor(228, 232, 237); doc.setLineWidth(0.5); doc.line(M, y + ROW, W - M, y + ROW);
     var mid = y + ROW / 2, x = M, vals = ['', String(l.qty), String(l.um || '').toUpperCase(), l.name, l.sku, l.pack || ''];
     cols.forEach(function (cl, k) {
-      if (k === 0) { doc.setDrawColor(71, 84, 103); doc.setLineWidth(0.9); doc.setFillColor(255, 255, 255); doc.rect(x + cl[1] / 2 - 5.5, mid - 5.5, 11, 11, 'FD'); doc.setLineWidth(0.5); }
+      if (k === 0) { doc.setDrawColor(71, 84, 103); doc.setLineWidth(0.7); doc.line(x + 6, y + ROW - 3.5, x + cl[1] - 6, y + ROW - 3.5); doc.setLineWidth(0.5); }
       else {
         if (k === 1 || k === 2) font('bold', k === 1 ? 11 : 9, [23, 33, 46]); else if (k === 4) font('bold', 8.5, [23, 33, 46]); else font('normal', 9, [23, 33, 46]);
         var v = fit(vals[k], cl[1] - 8);
