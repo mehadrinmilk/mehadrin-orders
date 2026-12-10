@@ -57,6 +57,9 @@ function ask(title, msg, okLabel, cb, bad) {
 
 /* ---------- loading screen ---------- */
 var QUOTES = [
+  'Error 502: ERP not found. Orders found anyway.',
+  'Fidelio is down. Sales are not.',
+  'Gateway closed? We built a side door.',
   'Every order is a promise. Let\'s keep it.',
   'Your next "yes" is one conversation away.',
   'Great service is the best sales pitch.',
