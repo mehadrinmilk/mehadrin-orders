@@ -263,11 +263,70 @@ function usualFor(id) {
   var m = {}; ORDERS.forEach(function (o) { if (o.customer_id === id && o.status !== 'cancelled') o.lines.forEach(function (l) { m[l.sku] = (m[l.sku] || 0) + 1; }); });
   return Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }).filter(function (s) { return bySku[s] && bySku[s].active; });
 }
+function quickMatches(t) {
+  t = t.trim().toLowerCase(); if (!t) return [];
+  var words = t.split(/\s+/), res = [];
+  ITEMS.forEach(function (it) {
+    if (!it.active) return;
+    var code = it.code.toLowerCase(), name = it.name.toLowerCase(), sc = 0;
+    if (code === t) sc = 100; else if (code.indexOf(t) === 0) sc = 80;
+    else if (words.every(function (w) { return (name + ' ' + code).indexOf(w) >= 0; })) sc = name.indexOf(t) === 0 ? 60 : 40;
+    if (sc) res.push([sc, it]);
+  });
+  res.sort(function (a, b) { return b[0] - a[0] || a[1].name.localeCompare(b[1].name); });
+  return res.slice(0, 8).map(function (x) { return x[1]; });
+}
+function quickAdd(refresh) {
+  var picked = null, matches = [], hi = 0;
+  var inp = h('input', { type: 'text', id: 'qa', autocomplete: 'off', placeholder: 'Type an item code or name, then press Enter' });
+  var list = h('div', { class: 'qalist' });
+  var qname = h('b', { class: 'sp', style: 'min-width:160px' });
+  var qty = h('input', { type: 'number', inputmode: 'numeric', min: '1', placeholder: 'Qty', class: 'qaqty' });
+  var us = h('select', { class: 'umsel', 'aria-label': 'unit', style: 'width:70px' });
+  var addBtn = h('button', { class: 'btn sm', type: 'button' }, 'Add');
+  var qrow = h('div', { class: 'row', style: 'display:none;margin-top:8px' }, qname, qty, us, addBtn);
+  var msg = h('div', { class: 'note', style: 'margin-top:6px;min-height:18px' });
+  function paint() {
+    list.textContent = '';
+    matches.forEach(function (it, i) {
+      list.append(h('button', { type: 'button', class: 'qaopt' + (i === hi ? ' on' : ''), onmousedown: function (e) { e.preventDefault(); choose(it); } },
+        h('b', {}, it.code), ' – ', it.name, h('span', { class: 'note' }, it.pack ? '  ' + it.pack : '')));
+    });
+  }
+  function choose(it) {
+    picked = it; matches = []; list.textContent = ''; inp.value = ''; msg.textContent = '';
+    qname.textContent = it.code + ' – ' + it.name;
+    us.textContent = ''; unitOpts(it).forEach(function (u) { us.append(h('option', { value: u, selected: unitOf(it.code) === u }, u)); });
+    us.disabled = unitOpts(it).length === 1;
+    qty.value = ''; qrow.style.display = 'flex'; qty.focus();
+  }
+  function cancel() { picked = null; qrow.style.display = 'none'; inp.focus(); }
+  function add() {
+    if (!picked) return;
+    var v = Math.floor(+qty.value || 0);
+    if (v < 1) { msg.textContent = 'Enter a quantity of 1 or more.'; qty.focus(); return; }
+    var sku = picked.code; umSel[sku] = us.value; setQty(sku, (cart[sku] || 0) + v);
+    msg.textContent = '✓ Added ' + v + ' ' + us.value + ' × ' + picked.name + '. Total on order: ' + cart[sku] + ' ' + us.value + ' • ' + cartCount() + ' items in the order.';
+    picked = null; qrow.style.display = 'none'; if (refresh) refresh(); inp.focus();
+  }
+  inp.addEventListener('input', function () { matches = quickMatches(inp.value); hi = 0; paint(); });
+  inp.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (matches.length) { hi = (hi + 1) % matches.length; paint(); } }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (matches.length) { hi = (hi - 1 + matches.length) % matches.length; paint(); } }
+    else if (e.key === 'Enter') { e.preventDefault(); if (matches.length) choose(matches[hi]); else if (inp.value.trim()) msg.textContent = 'No item matches "' + inp.value.trim() + '".'; }
+    else if (e.key === 'Escape') { inp.value = ''; matches = []; list.textContent = ''; }
+  });
+  qty.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); } });
+  us.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  addBtn.onclick = add;
+  return h('div', { class: 'card quick' }, h('div', { class: 'note', style: 'margin-bottom:6px' }, '⚡ Quick add: code or name → Enter → quantity → Enter. Esc cancels.'), inp, list, qrow, msg);
+}
 function stepItems() {
   var usual = usualFor(cust.id);
   if (!catSel) catSel = usual.length ? '__usual' : CATS[0];
   app.append(h('div', { class: 'card', style: 'padding:10px 14px' }, h('div', { class: 'row' }, h('div', { class: 'sp' }, h('b', {}, cust.name), h('div', { class: 'note' }, 'Delivery ' + fmtDate(delDate))), h('button', { class: 'btn sec sm', onclick: function () { step = 1; render(); } }, '← Change'))));
   var list = h('div', {});
+  app.append(quickAdd(function () { fillItems(list, usual); }));
   var search = h('input', { type: 'search', placeholder: '🔍 Search all products (name or code)…', value: q, oninput: function (e) { q = e.target.value; fillItems(list, usual); } });
   var bar = h('div', { class: 'catbar' });
   function chip(k, label) { return h('button', { class: 'chip' + (catSel === k && !q ? ' on' : ''), onclick: function () { catSel = k; q = ''; render(); } }, label); }
@@ -277,6 +336,7 @@ function stepItems() {
   CATS.forEach(function (c) { bar.append(chip(c, c)); });
   app.append(h('div', { class: 'sticky' }, search, bar), list);
   fillItems(list, usual); updateCartBar();
+  if (window.innerWidth > 700) setTimeout(function () { var a = document.activeElement; if (!(a && a.matches && a.matches('input,textarea,select'))) { var qa = document.getElementById('qa'); if (qa) qa.focus(); } }, 50);
 }
 function fillItems(list, usual) {
   list.textContent = ''; var t = q.trim().toLowerCase(), arr;
