@@ -171,7 +171,7 @@ function renderPending() {
 function isAdmin() { return !!(profile && profile.is_admin); }
 function perm(p) { return isAdmin() || !!(profile && profile.perms && profile.perms[p] === true); }
 function seesAll() { return perm('all_customers') || ['YF', 'OFFICE'].indexOf(String(profile && profile.rep || '').toUpperCase()) >= 0; }
-function canAdminTab() { return perm('manage_users') || perm('manage_settings') || perm('manage_products'); }
+function canAdminTab() { return perm('manage_users') || perm('manage_settings') || isAdmin(); }
 function canPdf() { return perm('download_pdf') || perm('export'); }
 function canSelect() { return perm('export') || perm('delete_orders'); }
 var PERMS = [
@@ -182,13 +182,12 @@ var PERMS = [
   ['export', 'Export for Fidelio & download many PDFs', ''],
   ['all_customers', 'See all customers', 'Otherwise "My customers" (their rep code) is shown first.'],
   ['manage_users', 'Approve / block users and set rep codes', ''],
-  ['manage_settings', 'Change who receives order emails', ''],
-  ['manage_products', 'Hide / show products', '']
+  ['manage_settings', 'Change who receives order emails', '']
 ];
 var ROLES = {
   rep: ['Rep', []],
   office: ['Office', ['see_all_orders', 'edit_all_orders', 'download_pdf', 'export', 'all_customers']],
-  manager: ['Manager', ['see_all_orders', 'edit_all_orders', 'delete_orders', 'download_pdf', 'export', 'all_customers', 'manage_users', 'manage_settings', 'manage_products']]
+  manager: ['Manager', ['see_all_orders', 'edit_all_orders', 'delete_orders', 'download_pdf', 'export', 'all_customers', 'manage_users', 'manage_settings']]
 };
 function roleOf(u) {
   if (u.is_admin) return 'admin';
@@ -210,12 +209,16 @@ function fetchAll(table, order) {
 function loadData() {
   Promise.all([fetchAll('customers', 'name'), fetchAll('items', 'sort'), loadUsers()]).then(function (r) {
     CUSTS = r[0]; custById = {}; CUSTS.forEach(function (c) { custById[c.id] = c; });
-    ITEMS = r[1]; bySku = {}; bySkuU = {}; CATS = [];
-    ITEMS.forEach(function (it) { bySku[it.code] = it; bySkuU[it.code.toUpperCase()] = it; if (it.active && it.category && CATS.indexOf(it.category) < 0) CATS.push(it.category); });
+    setItems(r[1]);
     loaded = true;
     return loadOrders();
   }).then(function () { restoreLocal(); render(); hideLoader(); startAutosave(); }).catch(function (e) { hideLoader(); app.textContent = ''; app.append(h('div', { class: 'banner bad' }, 'Could not load data: ' + errMsg(e))); });
 }
+function setItems(list) {
+  ITEMS = list.slice().sort(function (a, b) { return (+a.sort || 0) - (+b.sort || 0); }); bySku = {}; bySkuU = {}; CATS = [];
+  ITEMS.forEach(function (it) { bySku[it.code] = it; bySkuU[it.code.toUpperCase()] = it; if (it.active && it.category && CATS.indexOf(it.category) < 0) CATS.push(it.category); });
+}
+function reloadItems() { return fetchAll('items', 'sort').then(setItems); }
 function loadUsers() {
   return sb.from('profiles').select('id,full_name,email,rep,is_admin').then(function (r) {
     USERS = {}; (r.data || []).forEach(function (u) { USERS[u.id] = u; });
@@ -990,13 +993,14 @@ function renderCatalog() {
 
 /* ---------- ADMIN ---------- */
 function renderAdmin() {
-  var tabs = [['users', 'Users & permissions', 'manage_users'], ['emails', 'Order emails', 'manage_settings'], ['products', 'Hide / show products', 'manage_products']].filter(function (t) { return perm(t[2]); });
+  var tabs = [['users', 'Users & permissions', 'manage_users'], ['emails', 'Order emails', 'manage_settings'], ['products', 'Products', 'admin_only']].filter(function (t) { return t[2] === 'admin_only' ? isAdmin() : perm(t[2]); });
   if (!tabs.some(function (t) { return t[0] === adminTab; })) adminTab = tabs.length ? tabs[0][0] : '';
   app.append(h('div', { class: 'chips', style: 'margin-bottom:10px' }, tabs.map(function (t) {
     return h('button', { class: 'chip' + (adminTab === t[0] ? ' on' : ''), onclick: function () { adminTab = t[0]; render(); } }, t[1]); })));
   var box = h('div', {}); app.append(box);
   if (adminTab === 'users') adminUsers(box); else if (adminTab === 'emails') adminEmails(box); else if (adminTab === 'products') adminProducts(box);
 }
+var permOpen = {};
 function adminUsers(box) {
   box.append(h('div', { class: 'empty' }, 'Loading users…'));
   sb.from('profiles').select('*').order('created_at', { ascending: false }).then(function (r) {
@@ -1006,7 +1010,7 @@ function adminUsers(box) {
     var pend = rows.filter(function (x) { return x.status === 'pending'; }).length;
     box.append(h('div', { class: 'banner ' + (pend ? 'warn' : 'ok') }, pend ? pend + ' user' + (pend > 1 ? 's are' : ' is') + ' waiting for approval.' : 'No one is waiting for approval.'));
     if (isAdmin()) box.append(h('div', { class: 'card', style: 'font-size:14px' }, h('b', {}, 'Ranks'),
-      h('div', { class: 'note', style: 'margin-top:4px' }, 'Rep: enters orders, sees only their own, sends them by email (no PDF download). • Office: sees and edits everyone\'s orders, downloads PDFs, exports to Fidelio, sees all customers. • Manager: Office + delete orders, approve users, order emails, products. • Admin: everything, including giving ranks and permissions. • Custom: pick the exact permissions with the boxes.')));
+      h('div', { class: 'note', style: 'margin-top:4px' }, 'Rep: enters orders, sees only their own, sends them by email (no PDF download). • Office: sees and edits everyone\'s orders, downloads PDFs, exports to Fidelio, sees all customers. • Manager: Office + delete orders, approve users, order emails. • Admin: everything, including products and giving ranks and permissions. • Custom: pick the exact permissions with the boxes.')));
     rows.forEach(function (u) {
       function upd(p, done_) { sb.from('profiles').update(p).eq('id', u.id).then(function (x) { if (x.error) info('Could not update', errMsg(x.error)); else { Object.assign(u, p); if (USERS[u.id]) Object.assign(USERS[u.id], p); if (done_) done_(); else render(); } }); }
       var self = u.id === session.user.id, role = roleOf(u);
@@ -1023,7 +1027,7 @@ function adminUsers(box) {
       if (u.status === 'approved' && isAdmin() && !self) {
         var rs = h('select', { style: 'width:auto;padding:8px', onchange: function (e) {
           var v = e.target.value, nm = u.full_name || u.email;
-          if (v === 'custom') { role = 'custom'; paintPerms(true); return; }
+          if (v === 'custom') { role = 'custom'; permOpen[u.id] = true; paintPerms(true); return; }
           if (v === 'admin') { ask('Make ' + nm + ' an admin?', 'They will be able to do everything, including giving ranks and permissions to others.', 'Make admin', function () { upd({ is_admin: true }); }, false); e.target.value = role; return; }
           var p = {}; ROLES[v][1].forEach(function (k) { p[k] = true; });
           upd({ is_admin: false, perms: p });
@@ -1032,7 +1036,9 @@ function adminUsers(box) {
         function paintPerms(show) {
           permBox.textContent = '';
           if (u.is_admin) { permBox.append(h('div', { class: 'note', style: 'margin-top:6px' }, 'Admins have every permission.')); return; }
-          if (!show) { permBox.append(h('button', { class: 'btn sec sm', style: 'margin-top:8px', onclick: function () { paintPerms(true); } }, 'Show permissions')); return; }
+          permOpen[u.id] = !!show;
+          if (!show) { permBox.append(h('button', { class: 'btn sec sm', style: 'margin-top:8px', onclick: function () { paintPerms(true); } }, '▸ Show permissions')); return; }
+          permBox.append(h('button', { class: 'btn sec sm', style: 'margin:8px 0 4px', onclick: function () { paintPerms(false); } }, '▾ Hide permissions'));
           PERMS.forEach(function (p) {
             var cb = h('input', { type: 'checkbox', checked: !!(u.perms && u.perms[p[0]] === true), onchange: function (e) {
               var np = Object.assign({}, u.perms || {}); if (e.target.checked) np[p[0]] = true; else delete np[p[0]];
@@ -1042,7 +1048,7 @@ function adminUsers(box) {
           });
         }
         card.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'note' }, 'Rank:'), rs), permBox);
-        paintPerms(role === 'custom');
+        paintPerms(!!permOpen[u.id]);
       } else if (u.status === 'approved' && !isAdmin()) {
         card.append(h('div', { class: 'note', style: 'margin-top:6px' }, 'Only admins can change ranks and permissions.'));
       }
@@ -1068,26 +1074,123 @@ function adminEmails(box) {
   });
 }
 
-var pq = '';
-function adminProducts(box) {
-  var list = h('div', {});
-  box.append(h('div', { class: 'card' }, h('h2', {}, 'Hide / show products'), h('p', { class: 'note' }, 'Units come from the Fidelio product list. Here you can hide a product from sellers, or change its default unit. Changes apply to new orders.'),
-    h('input', { type: 'search', placeholder: 'Search products…', value: pq, oninput: function (e) { pq = e.target.value; fill(); } })), list);
-  function fill() {
-    list.textContent = ''; var t = pq.trim().toLowerCase(), n = 0;
-    ITEMS.forEach(function (it) {
-      if (n >= 60) return; if (t && (it.name + ' ' + it.code).toLowerCase().indexOf(t) < 0) return; n++;
-      var um = h('select', { class: 'umsel', style: 'width:auto' }, unitOpts(it).map(function (u) { return h('option', { value: u, selected: defUnit(it) === u }, unitLabel(it, u)); }));
-      var act = h('input', { type: 'checkbox', checked: it.active });
-      var st = h('span', { class: 'note' });
-      list.append(h('div', { class: 'item', style: 'flex-wrap:wrap' }, h('div', { class: 'nm', style: 'min-width:200px' }, h('b', {}, it.name), h('span', {}, it.code + ' • ' + (it.pack || '') + ' • ' + (it.category || '')), noteTag(it)),
-        h('span', { class: 'note' }, 'Default'), um, h('label', { class: 'note', style: 'display:flex;gap:6px;align-items:center' }, act, 'Show'),
-        h('button', { class: 'btn sec sm', onclick: function () {
-          var p = { um: um.value, active: act.checked };
-          sb.from('items').update(p).eq('code', it.code).then(function (x) { if (x.error) { st.textContent = errMsg(x.error); return; } Object.assign(it, p); st.textContent = 'Saved ✓'; });
-        } }, 'Save'), st));
+var pq = '', pcat = '';
+function allCats() { var c = []; ITEMS.forEach(function (it) { if (it.category && c.indexOf(it.category) < 0) c.push(it.category); }); return c; }
+function sortBetween(prev, next) {
+  if (prev == null && next == null) return 0;
+  if (prev == null) return next - 1000;
+  if (next == null) return prev + 1000;
+  return (prev + next) / 2;
+}
+function nextAfter(sortVal, skip) { for (var i = 0; i < ITEMS.length; i++) { var it = ITEMS[i]; if (it !== skip && +it.sort > sortVal) return +it.sort; } return null; }
+function prevBefore(sortVal, skip) { var p = null; ITEMS.forEach(function (it) { if (it !== skip && +it.sort < sortVal) p = +it.sort; }); return p; }
+var UNIT_CHOICES = [['CS', 'Case'], ['UN', 'Unit'], ['LB', 'Lb'], ['KG', 'Kg'], ['L', 'Liter'], ['DZ', 'Dozen']];
+function productForm(it) {
+  var isNew = !it; it = it || { active: true, units: [['CS', ''], ['UN', 1]], um: 'CS' };
+  var cats = allCats(), units = unitsOf(it);
+  var code = h('input', { type: 'text', value: it.code || '', placeholder: 'Exact Fidelio item code', disabled: !isNew });
+  var name = h('input', { type: 'text', value: it.name || '', placeholder: 'e.g. Golden Flow Almond Milk Original (1.89 Lt.)' });
+  var cat = h('select', {}, cats.map(function (c) { return h('option', { value: c, selected: (it.category || pcat || cats[0]) === c }, c); }).concat([h('option', { value: '__new' }, '+ New category…')]));
+  var newCat = h('input', { type: 'text', placeholder: 'New category name', style: 'display:none;margin-top:6px' });
+  var pos = h('select', {});
+  var pack = h('input', { type: 'text', value: it.pack || '', placeholder: 'e.g. 6x 1.89 Lt.' });
+  var uupc = h('input', { type: 'text', value: it.unit_upc || '', placeholder: 'Unit UPC' });
+  var cupc = h('input', { type: 'text', value: it.case_upc || '', placeholder: 'Case UPC' });
+  var note = h('input', { type: 'text', value: it.note || '', placeholder: 'Optional warning, e.g. Discontinued' });
+  var act = h('input', { type: 'checkbox', checked: it.active !== false });
+  var urows = UNIT_CHOICES.map(function (u) {
+    var has = units.filter(function (x) { return x[0] === u[0]; })[0];
+    var cb = h('input', { type: 'checkbox', checked: !!has, onchange: paintDef });
+    var f = h('input', { type: 'number', min: '1', placeholder: 'e.g. 12', value: has ? has[1] : '', style: 'width:70px;padding:6px;display:' + (u[0] === 'CS' || u[0] === 'DZ' ? 'inline-block' : 'none') });
+    return { code: u[0], cb: cb, f: f, el: h('label', { class: 'permrow', style: 'align-items:center' }, cb, h('span', { style: 'min-width:60px' }, u[1]), (u[0] === 'CS' || u[0] === 'DZ') ? [h('span', { class: 'note' }, 'units in it:'), f] : null) };
+  });
+  var def = h('select', { style: 'width:auto' });
+  function paintDef() {
+    var cur = def.value || it.um; def.textContent = '';
+    urows.filter(function (r) { return r.cb.checked; }).forEach(function (r) { def.append(h('option', { value: r.code, selected: r.code === cur }, r.code)); });
+  }
+  function paintPos() {
+    pos.textContent = '';
+    if (cat.value === '__new') {
+      newCat.style.display = 'block';
+      pos.append(h('option', { value: 'catend' }, 'Category at the very end of the list'));
+      cats.forEach(function (c) { pos.append(h('option', { value: 'aftercat:' + c }, 'Category after: ' + c)); });
+      return;
+    }
+    newCat.style.display = 'none';
+    var inCat = ITEMS.filter(function (x) { return x.category === cat.value && x !== it; });
+    if (!isNew && it.category === cat.value) pos.append(h('option', { value: 'keep' }, 'Keep its current place'));
+    pos.append(h('option', { value: 'end' }, 'At the end of ' + cat.value), h('option', { value: 'start' }, 'At the start of ' + cat.value));
+    inCat.forEach(function (x) { pos.append(h('option', { value: 'after:' + x.code }, 'After: ' + x.name + ' (' + x.code + ')')); });
+  }
+  cat.onchange = paintPos; paintPos(); paintDef();
+  var msg = h('div', {});
+  function lab(t, el) { return [h('label', { class: 'l' }, t), el]; }
+  function save(btn) {
+    msg.textContent = '';
+    var c = clean(code.value), n = clean(name.value), category = cat.value === '__new' ? clean(newCat.value) : cat.value;
+    var us = urows.filter(function (r) { return r.cb.checked; }).map(function (r) { return [r.code, (r.code === 'CS' || r.code === 'DZ') ? Math.max(1, Math.floor(+r.f.value || 1)) : 1]; });
+    var csRow = urows.filter(function (r) { return r.code === 'CS' && r.cb.checked; })[0];
+    var bad = (csRow && !(+csRow.f.value >= 1)) ? 'Enter how many units are in a case.' : !c ? 'Enter the item code.' : !n ? 'Enter the product name.' : !category ? 'Enter the category name.' : !us.length ? 'Tick at least one unit.' : (isNew && bySkuU[c.toUpperCase()]) ? 'Item code ' + c + ' already exists.' : '';
+    if (bad) { msg.append(h('div', { class: 'banner bad', style: 'margin-top:10px' }, bad)); return; }
+    var p = pos.value, sortVal;
+    if (p === 'keep') sortVal = +it.sort;
+    else if (p === 'catend') { var mx = null; ITEMS.forEach(function (x) { if (mx == null || +x.sort > mx) mx = +x.sort; }); sortVal = (mx || 0) + 10000; }
+    else if (p.indexOf('aftercat:') === 0) { var cc = p.slice(9), lastC = null; ITEMS.forEach(function (x) { if (x.category === cc && x !== it) lastC = +x.sort; }); sortVal = sortBetween(lastC, nextAfter(lastC, it)); }
+    else {
+      var inCat = ITEMS.filter(function (x) { return x.category === category && x !== it; });
+      if (!inCat.length) { var mx2 = null; ITEMS.forEach(function (x) { if (mx2 == null || +x.sort > mx2) mx2 = +x.sort; }); sortVal = (mx2 || 0) + 10000; }
+      else if (p === 'start') sortVal = sortBetween(prevBefore(+inCat[0].sort, it), +inCat[0].sort);
+      else if (p === 'end') { var last = +inCat[inCat.length - 1].sort; sortVal = sortBetween(last, nextAfter(last, it)); }
+      else { var after = bySku[p.slice(6)]; sortVal = sortBetween(+after.sort, nextAfter(+after.sort, it)); }
+    }
+    var rec = { name: n, category: category, um: def.value || us[0][0], units: us, pack: clean(pack.value) || null, unit_upc: clean(uupc.value) || null, case_upc: clean(cupc.value) || null, note: clean(note.value) || null, active: act.checked, sort: sortVal };
+    btn.disabled = true;
+    var q = isNew ? sb.from('items').insert(Object.assign({ code: c }, rec)) : sb.from('items').update(rec).eq('code', it.code);
+    q.then(function (r) {
+      btn.disabled = false;
+      if (r.error) { msg.append(h('div', { class: 'banner bad', style: 'margin-top:10px' }, 'Not saved: ' + errMsg(r.error) + (/integer/i.test(errMsg(r.error)) ? '\n(Run the products SQL update first.)' : ''))); return; }
+      closeModal(); pcat = category; reloadItems().then(function () { render(); toast((isNew ? 'Added ' : 'Saved ') + n); });
     });
-    if (!n) list.append(h('div', { class: 'empty' }, 'No products match.'));
+  }
+  var saveBtn = h('button', { class: 'btn', onclick: function () { save(saveBtn); } }, isNew ? 'Add product' : 'Save changes');
+  modal(h('div', {}, h('h3', {}, isNew ? 'Add a product' : 'Edit product'),
+    lab('Item code (must match Fidelio)', code), lab('Product name', name), lab('Category', cat), newCat, lab('Place in the list', pos),
+    lab('Pack size', pack), h('label', { class: 'l' }, 'Units sellers can choose'), urows.map(function (r) { return r.el; }),
+    h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'note' }, 'Default unit:'), def),
+    lab('Unit UPC', uupc), lab('Case UPC', cupc), lab('Note (shown in red to sellers)', note),
+    h('label', { class: 'permrow' }, act, h('span', {}, 'Show this product to sellers')),
+    msg, h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:14px' }, h('button', { class: 'btn sec', onclick: closeModal }, 'Cancel'), saveBtn)));
+  document.getElementById('mbox').style.maxWidth = '560px';
+}
+function moveItem(it, dir) {
+  var inCat = ITEMS.filter(function (x) { return x.category === it.category; }), i = inCat.indexOf(it), j = i + dir;
+  if (j < 0 || j >= inCat.length) return;
+  var other = inCat[j], a = +it.sort, b = +other.sort;
+  Promise.all([sb.from('items').update({ sort: b }).eq('code', it.code), sb.from('items').update({ sort: a }).eq('code', other.code)]).then(function (rs) {
+    var e = rs.filter(function (x) { return x.error; })[0];
+    if (e) { info('Could not move', errMsg(e.error)); return; }
+    it.sort = b; other.sort = a; setItems(ITEMS); render();
+  });
+}
+function adminProducts(box) {
+  var cats = allCats(); if (!pcat || cats.indexOf(pcat) < 0) pcat = cats[0] || '';
+  var list = h('div', {});
+  box.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'sp', style: 'margin:0' }, 'Products'), h('button', { class: 'btn', onclick: function () { productForm(null); } }, '+ Add product')),
+    h('p', { class: 'note' }, 'The order here is the order on PDFs, picking slips and the Fidelio export. Use ▲ ▼ to move a product within its category, or Edit to change its details or category. Unticked "Show" hides it from sellers.'),
+    h('div', { class: 'row' }, h('select', { style: 'flex:1;min-width:180px', onchange: function (e) { pcat = e.target.value; pq = ''; render(); } }, cats.map(function (c) { return h('option', { value: c, selected: c === pcat }, c); })),
+      h('input', { type: 'search', style: 'flex:2;min-width:180px', placeholder: 'Or search all products…', value: pq, oninput: function (e) { pq = e.target.value; fill(); } }))), list);
+  function fill() {
+    list.textContent = ''; var t = pq.trim().toLowerCase();
+    var arr = t ? ITEMS.filter(function (it) { return (it.name + ' ' + it.code).toLowerCase().indexOf(t) >= 0; }).slice(0, 80) : ITEMS.filter(function (it) { return it.category === pcat; });
+    arr.forEach(function (it, i) {
+      var inCat = ITEMS.filter(function (x) { return x.category === it.category; }), k = inCat.indexOf(it);
+      list.append(h('div', { class: 'item', style: 'flex-wrap:wrap' + (it.active ? '' : ';opacity:.55') },
+        h('div', { style: 'display:flex;flex-direction:column;gap:2px' }, h('button', { class: 'btn sec sm', style: 'padding:2px 8px', disabled: k === 0, title: 'Move up', onclick: function () { moveItem(it, -1); } }, '▲'), h('button', { class: 'btn sec sm', style: 'padding:2px 8px', disabled: k === inCat.length - 1, title: 'Move down', onclick: function () { moveItem(it, 1); } }, '▼')),
+        h('div', { class: 'nm', style: 'min-width:200px' }, h('b', {}, (t ? '' : (k + 1) + '. ') + it.name), h('span', {}, [it.code, it.pack, t ? it.category : '', unitOpts(it).join('/') + ' (default ' + defUnit(it) + ')'].filter(Boolean).join(' • ')), it.active ? null : h('span', { class: 'note' }, 'Hidden from sellers'), noteTag(it)),
+        h('button', { class: 'btn sec sm', onclick: function () { productForm(it); } }, '✎ Edit')));
+    });
+    if (!arr.length) list.append(h('div', { class: 'empty' }, 'No products here.'));
   }
   fill();
 }
