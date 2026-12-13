@@ -125,6 +125,7 @@ function paintWho() {
 }
 
 function renderAuth() {
+  checkSite();
   nav.textContent = ''; document.getElementById('cartbar').style.display = 'none'; paintWho();
   app.textContent = '';
   var name = h('input', { type: 'text', placeholder: 'Your full name', autocomplete: 'name' });
@@ -160,8 +161,30 @@ function renderAuth() {
 /* ---------- site on/off ---------- */
 var siteTimer = null, siteClosed = false;
 function checkSite() {
-  return sb.rpc('site_status').then(function (r) { return (r && !r.error && r.data) ? r.data : { open: true }; }, function () { return { open: true }; });
+  return sb.rpc('site_status').then(function (r) { var st = (r && !r.error && r.data && typeof r.data === 'object' && !Array.isArray(r.data)) ? r.data : { open: true }; paintSysBanner(st); return st; }, function () { return { open: true }; });
 }
+function fmtAt(t) { var d = new Date(t); if (isNaN(d)) return ''; return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ' at ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+function sysState(st) {
+  if (!st || !st.enabled) return null;
+  var now = Date.now(), f = st.from ? Date.parse(st.from) : null, u = st.until ? Date.parse(st.until) : null;
+  if (u && now >= u) return null;
+  if (f && now < f) return 'upcoming';
+  return 'down';
+}
+function sysText(st) {
+  var k = sysState(st); if (!k) return '';
+  if (k === 'upcoming') return 'ℹ️ Planned maintenance: Order Desk will be offline from ' + fmtAt(st.from) + (st.until ? ' until ' + fmtAt(st.until) + '.' : ' until further notice.') + ' Please submit your orders before then.';
+  var since = st.from ? ' since ' + fmtAt(st.from) : '';
+  return st.until ? '⚠️ Scheduled maintenance: Order Desk has been offline' + since + '. Service will resume ' + fmtAt(st.until) + '. Thank you for your patience.'
+    : '⚠️ Order Desk is temporarily offline' + since + '. We\'ll be back shortly. Thank you for your patience.';
+}
+function paintSysBanner(st) {
+  var hd = document.querySelector('header'), b = document.getElementById('sysbanner'), t = sysText(st);
+  if (!t) { if (b) b.remove(); setHeaderH(); return; }
+  if (!b) { b = h('div', { id: 'sysbanner' }); hd.append(b); }
+  b.className = sysState(st); b.textContent = t; setHeaderH();
+}
+function refreshSysBanner() { return checkSite().then(function (st) { paintSysBanner(st); return st; }); }
 function fmtWhen(t) { var d = new Date(t); return isNaN(d) ? '' : d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
 function renderClosed(st) {
   siteClosed = true; nav.textContent = ''; app.textContent = ''; document.getElementById('cartbar').style.display = 'none';
@@ -169,7 +192,7 @@ function renderClosed(st) {
     h('div', { class: 'ck', style: 'background:var(--redtint);color:var(--red2)' }, '⏸'),
     h('h2', {}, 'The order site is closed right now'),
     st.message ? h('p', { style: 'white-space:pre-wrap' }, st.message) : null,
-    h('p', { class: 'note' }, st.until ? 'It opens again ' + fmtWhen(st.until) + '.' : 'It is closed until further notice.'),
+    h('p', { class: 'note' }, sysText(st) || (st.until ? 'Service will resume ' + fmtAt(st.until) + '.' : 'We\'ll be back shortly. Thank you for your patience.')),
     h('p', { class: 'note' }, 'Anything you were typing is kept on this device and comes back when the site reopens.'),
     h('div', { class: 'row', style: 'justify-content:center;margin-top:12px' },
       h('button', { class: 'btn', onclick: function () { siteClosed = false; boot(); } }, 'Check again'),
@@ -178,7 +201,7 @@ function renderClosed(st) {
 function watchSite() {
   clearInterval(siteTimer);
   siteTimer = setInterval(function () {
-    if (!session || !profile || profile.status !== 'approved' || profile.is_admin) return;
+    if (!session || !profile || profile.status !== 'approved' || profile.is_admin) { checkSite(); return; }
     checkSite().then(function (st) {
       if (!st.open && !siteClosed) renderClosed(st);
       else if (st.open && siteClosed) { siteClosed = false; boot(); }
@@ -1059,6 +1082,7 @@ function adminSite(box) {
       msg.textContent = '';
       var val = { enabled: next.enabled, from: null, until: null, message: clean(msgIn.value) || null, allowed: Object.keys(allowed) };
       if (startAt.checked && from.value) val.from = new Date(from.value).toISOString();
+      if (next.enabled && startNow.checked) val.from = (v.enabled && v.from && Date.parse(v.from) <= Date.now()) ? v.from : new Date().toISOString();
       if (endAt.checked && until.value) val.until = new Date(until.value).toISOString();
       if (next.enabled && startAt.checked) { if (!from.value) { msg.append(h('div', { class: 'banner bad' }, 'Pick the date and time it should close.')); return; } val.from = new Date(from.value).toISOString(); }
       if (next.enabled && endAt.checked) { if (!until.value) { msg.append(h('div', { class: 'banner bad' }, 'Pick the date and time it should open again.')); return; } val.until = new Date(until.value).toISOString(); }
