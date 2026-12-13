@@ -23,7 +23,7 @@ function parseD(s) { var p = String(s).slice(0, 10).split('-'); return new Date(
 function fmtDate(s) { return s ? parseD(s).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : ''; }
 function fmtLong(s) { return s ? parseD(s).toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : ''; }
 function unitsOf(it) { var u = it && Array.isArray(it.units) && it.units.length ? it.units : [[(it && it.um) || 'CS', 1]]; return u.map(function (x) { return [String(x[0]).toUpperCase(), +x[1] || 1]; }); }
-function unitOpts(it) { var o = unitsOf(it).map(function (x) { return x[0]; }); return (typeof custUser === 'function' && custUser() && o.indexOf('CS') >= 0) ? ['CS'] : o; }
+function unitOpts(it) { var o = unitsOf(it).map(function (x) { return x[0]; }); return (typeof custUser === 'function' && custUser() && o.indexOf('CS') >= 0 && !(it && it.cust_units)) ? ['CS'] : o; }
 function defUnit(it) { var o = unitOpts(it), d = it && String(it.um || '').toUpperCase(); return o.indexOf(d) >= 0 ? d : o[0]; }
 function unitOf(sku) { var it = bySku[sku], o = unitOpts(it); return o.indexOf(umSel[sku]) >= 0 ? umSel[sku] : defUnit(it); }
 var UNAMES = { CS: 'Case', UN: 'Unit', LB: 'Lb', KG: 'Kg', L: 'Liter', ML: 'ml', DZ: 'Dozen', GR: 'Gram' };
@@ -1271,6 +1271,7 @@ function productForm(it) {
   var cupc = h('input', { type: 'text', value: it.case_upc || '', placeholder: 'Case UPC' });
   var note = h('input', { type: 'text', value: it.note || '', placeholder: 'Optional warning, e.g. Discontinued' });
   var act = h('input', { type: 'checkbox', checked: it.active !== false });
+  var custU = h('input', { type: 'checkbox', checked: !!it.cust_units });
   var urows = UNIT_CHOICES.map(function (u) {
     var has = units.filter(function (x) { return x[0] === u[0]; })[0];
     var cb = h('input', { type: 'checkbox', checked: !!has, onchange: paintDef });
@@ -1317,7 +1318,7 @@ function productForm(it) {
       else if (p === 'end') { var last = +inCat[inCat.length - 1].sort; sortVal = sortBetween(last, nextAfter(last, it)); }
       else { var after = bySku[p.slice(6)]; sortVal = sortBetween(+after.sort, nextAfter(+after.sort, it)); }
     }
-    var rec = { name: n, category: category, um: def.value || us[0][0], units: us, pack: clean(pack.value) || null, unit_upc: clean(uupc.value) || null, case_upc: clean(cupc.value) || null, note: clean(note.value) || null, active: act.checked, sort: sortVal };
+    var rec = { name: n, category: category, um: def.value || us[0][0], units: us, pack: clean(pack.value) || null, unit_upc: clean(uupc.value) || null, case_upc: clean(cupc.value) || null, note: clean(note.value) || null, active: act.checked, cust_units: custU.checked, sort: sortVal };
     btn.disabled = true;
     var q = isNew ? sb.from('items').insert(Object.assign({ code: c }, rec)) : sb.from('items').update(rec).eq('code', it.code);
     q.then(function (r) {
@@ -1333,6 +1334,7 @@ function productForm(it) {
     h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'note' }, 'Default unit:'), def),
     lab('Unit UPC', uupc), lab('Case UPC', cupc), lab('Note (shown in red to sellers)', note),
     h('label', { class: 'permrow' }, act, h('span', {}, 'Show this product to sellers')),
+    h('label', { class: 'permrow' }, custU, h('span', {}, h('b', {}, 'Store accounts may also order this by the unit'), h('span', { class: 'note' }, ' – otherwise store (customer) logins can only order it by the case'))),
     msg, h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:14px' }, h('button', { class: 'btn sec', onclick: closeModal }, 'Cancel'), saveBtn)));
   document.getElementById('mbox').style.maxWidth = '560px';
 }
@@ -1350,7 +1352,7 @@ function adminProducts(box) {
   var cats = allCats(); if (!pcat || cats.indexOf(pcat) < 0) pcat = cats[0] || '';
   var list = h('div', {});
   box.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'sp', style: 'margin:0' }, 'Products'), h('button', { class: 'btn', onclick: function () { productForm(null); } }, '+ Add product')),
-    h('p', { class: 'note' }, 'The order here is the order on PDFs, picking slips and the Fidelio export. Use ▲ ▼ to move a product within its category, or Edit to change its details or category. Unticked "Show" hides it from sellers.'),
+    h('p', { class: 'note' }, 'The order here is the order on PDFs, picking slips and the Fidelio export. Use ▲ ▼ to move a product within its category, or Edit to change its details or category. Store (customer) logins order by the case only, unless you tick "🏪 Stores by unit" on a product.'),
     h('div', { class: 'row' }, h('select', { style: 'flex:1;min-width:180px', onchange: function (e) { pcat = e.target.value; pq = ''; render(); } }, cats.map(function (c) { return h('option', { value: c, selected: c === pcat }, c); })),
       h('input', { type: 'search', style: 'flex:2;min-width:180px', placeholder: 'Or search all products…', value: pq, oninput: function (e) { pq = e.target.value; fill(); } }))), list);
   function fill() {
@@ -1360,7 +1362,8 @@ function adminProducts(box) {
       var inCat = ITEMS.filter(function (x) { return x.category === it.category; }), k = inCat.indexOf(it);
       list.append(h('div', { class: 'item', style: 'flex-wrap:wrap' + (it.active ? '' : ';opacity:.55') },
         h('div', { style: 'display:flex;flex-direction:column;gap:2px' }, h('button', { class: 'btn sec sm', style: 'padding:2px 8px', disabled: k === 0, title: 'Move up', onclick: function () { moveItem(it, -1); } }, '▲'), h('button', { class: 'btn sec sm', style: 'padding:2px 8px', disabled: k === inCat.length - 1, title: 'Move down', onclick: function () { moveItem(it, 1); } }, '▼')),
-        h('div', { class: 'nm', style: 'min-width:200px' }, h('b', {}, (t ? '' : (k + 1) + '. ') + it.name), h('span', {}, [it.code, it.pack, t ? it.category : '', unitOpts(it).join('/') + ' (default ' + defUnit(it) + ')'].filter(Boolean).join(' • ')), it.active ? null : h('span', { class: 'note' }, 'Hidden from sellers'), noteTag(it)),
+        h('div', { class: 'nm', style: 'min-width:200px' }, h('b', {}, (t ? '' : (k + 1) + '. ') + it.name), h('span', {}, [it.code, it.pack, t ? it.category : '', unitOpts(it).join('/') + ' (default ' + defUnit(it) + ')'].filter(Boolean).join(' • ')), it.active ? null : h('span', { class: 'note' }, 'Hidden from sellers'), it.cust_units ? h('span', { class: 'note', style: 'color:var(--blue);font-weight:700' }, '🏪 Stores may order by unit too') : null, noteTag(it)),
+        unitsOf(it).some(function (x) { return x[0] === 'CS'; }) && unitsOf(it).length > 1 ? h('label', { class: 'note', style: 'display:flex;gap:6px;align-items:center', title: 'Let store accounts order this by the unit' }, h('input', { type: 'checkbox', checked: !!it.cust_units, onchange: function (e) { var v = e.target.checked; sb.from('items').update({ cust_units: v }).eq('code', it.code).then(function (r) { if (r.error) { info('Not saved', errMsg(r.error)); e.target.checked = !v; return; } it.cust_units = v; toast(v ? 'Stores can now order ' + it.name + ' by the unit' : 'Stores: case only for ' + it.name); render(); }); } }), '🏪 Stores by unit') : null,
         h('button', { class: 'btn sec sm', onclick: function () { productForm(it); } }, '✎ Edit')));
     });
     if (!arr.length) list.append(h('div', { class: 'empty' }, 'No products here.'));
