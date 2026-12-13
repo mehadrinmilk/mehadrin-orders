@@ -56,7 +56,7 @@ function ask(title, msg, okLabel, cb, bad) {
 }
 
 /* ---------- loading screen ---------- */
-var APP_VERSION = '20261213-1454', APP_UPDATED = 'Dec 13, 2026 2:54 PM';
+var APP_VERSION = '20261213-1507', APP_UPDATED = 'Dec 13, 2026 3:07 PM';
 (function () {
   // The time only shows when index.html AND app.js are both the new version.
   var sm = document.querySelector('.brand small'), m = document.querySelector('meta[name="app-version"]'), pageV = m ? m.content : '';
@@ -64,6 +64,8 @@ var APP_VERSION = '20261213-1454', APP_UPDATED = 'Dec 13, 2026 2:54 PM';
   if (pageV === APP_VERSION) sm.innerHTML = '<span class="so">SALES ORDERS &middot; </span>Updated ' + APP_UPDATED;
   else { sm.innerHTML = '<span style="background:#ffd166;color:#3d2a00;border-radius:4px;padding:1px 6px;font-weight:800">⏳ Update still loading – refresh in a few minutes</span>'; }
 })();
+function setHeaderH() { var hd = document.querySelector('header'); if (hd) document.documentElement.style.setProperty('--hh', hd.offsetHeight + 'px'); }
+window.addEventListener('resize', setHeaderH); setTimeout(setHeaderH, 0); setInterval(setHeaderH, 1500);
 var loaderShownAt = Date.now();
 function showLoader() { var l = document.getElementById('loader'); if (l && l.classList.contains('out')) { l.classList.remove('out'); loaderShownAt = Date.now(); } }
 function hideLoader() { var wait = Math.max(0, 600 - (Date.now() - loaderShownAt));
