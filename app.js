@@ -223,6 +223,7 @@ function renderPending() {
 
 /* ---------- data ---------- */
 function isAdmin() { return !!(profile && profile.is_admin); }
+function custUser() { return !!(profile && profile.customer_id && !profile.is_admin); }
 function perm(p) { return isAdmin() || !!(profile && profile.perms && profile.perms[p] === true); }
 function seesAll() { return perm('all_customers') || ['YF', 'OFFICE'].indexOf(String(profile && profile.rep || '').toUpperCase()) >= 0; }
 function canAdminTab() { return perm('manage_users') || perm('manage_settings') || isAdmin(); }
@@ -245,6 +246,7 @@ var ROLES = {
 };
 function roleOf(u) {
   if (u.is_admin) return 'admin';
+  if (u.customer_id) return 'customer';
   var on = PERMS.map(function (p) { return p[0]; }).filter(function (k) { return u.perms && u.perms[k] === true; }).sort().join(',');
   for (var r in ROLES) if (ROLES[r][1].slice().sort().join(',') === on) return r;
   return 'custom';
@@ -397,7 +399,8 @@ function startAutosave() {
 /* ---------- nav ---------- */
 function paintNav() {
   nav.textContent = '';
-  [['new', 'New order'], ['drafts', 'Drafts' + (DRAFTS.length ? ' (' + DRAFTS.length + ')' : '')], ['orders', perm('see_all_orders') ? 'All orders' : 'My orders'], ['customers', 'Customers'], ['catalog', 'Catalog']].concat(canAdminTab() ? [['admin', 'Admin']] : []).forEach(function (t) {
+  (custUser() ? [['new', 'New order'], ['drafts', 'Drafts' + (DRAFTS.length ? ' (' + DRAFTS.length + ')' : '')], ['orders', 'Our orders'], ['catalog', 'Catalog']]
+    : [['new', 'New order'], ['drafts', 'Drafts' + (DRAFTS.length ? ' (' + DRAFTS.length + ')' : '')], ['orders', perm('see_all_orders') ? 'All orders' : 'My orders'], ['customers', 'Customers'], ['catalog', 'Catalog']].concat(canAdminTab() ? [['admin', 'Admin']] : [])).forEach(function (t) {
     nav.append(h('button', { class: tab === t[0] ? 'on' : '', onclick: function () { tab = t[0]; if (t[0] === 'orders' || t[0] === 'drafts') loadOrders().then(render); render(); } }, t[1]));
   });
 }
@@ -409,7 +412,7 @@ function render() {
   soFarPaint = null; itemsRefresh = null;
   paintNav(); app.textContent = ''; document.getElementById('cartbar').style.display = 'none';
   if (!loaded) { app.append(h('div', { class: 'empty' }, 'Loading…')); return; }
-  if (tab === 'new') renderNew(); else if (tab === 'orders') renderOrders(); else if (tab === 'catalog') renderCatalog(); else if (tab === 'drafts') renderDrafts(); else if (tab === 'customers') renderCustomers(); else renderAdmin();
+  if (tab === 'new') renderNew(); else if (tab === 'orders') renderOrders(); else if (tab === 'catalog') renderCatalog(); else if (tab === 'drafts') renderDrafts(); else if (tab === 'customers' && !custUser()) renderCustomers(); else renderAdmin();
 }
 
 /* ---------- NEW ORDER ---------- */
@@ -469,10 +472,11 @@ function checkExisting(cb) {
 }
 var firstCust = null;
 function stepCustomer() {
-  var card = h('div', { class: 'card' }, h('h2', {}, 'Who is this order for?'));
+  if (custUser() && !cust) cust = custById[profile.customer_id] || { id: profile.customer_id, bill: profile.customer_id, name: profile.customer_id };
+  var card = h('div', { class: 'card' }, h('h2', {}, custUser() ? 'Your order' : 'Who is this order for?'));
   if (cust) {
     card.append(h('div', { class: 'cust', style: 'cursor:default;background:var(--sel);border-color:#7fb2e3' }, h('b', {}, cust.name), h('span', {}, [cust.id, cust.addr, cust.prov, cust.phone].filter(Boolean).join(' • '))),
-      h('button', { class: 'btn sec sm', onclick: function () { cust = null; render(); } }, 'Change customer'));
+      custUser() ? '' : h('button', { class: 'btn sec sm', onclick: function () { cust = null; render(); } }, 'Change customer'));
     card.append(h('label', { class: 'l' }, 'Delivery date'), h('div', { class: 'chips' }, dateChips()),
       h('input', { type: 'date', value: delDate, min: todayStr(), onchange: function (e) { delDate = e.target.value; render(); } }));
     card.append(h('label', { class: 'l' }, 'Customer PO # (optional)'), h('input', { type: 'text', value: po, maxlength: '30', placeholder: 'e.g. PO 12345', oninput: function (e) { po = e.target.value; } }));
@@ -853,9 +857,7 @@ function doEdit(o) {
 
 /* ---------- FIDELIO EXPORT ---------- */
 function capUm(u) { u = String(u || '').toLowerCase(); return u.charAt(0).toUpperCase() + u.slice(1); }
-function exportOrders(list) {
-  list = list.filter(function (o) { return o.status !== 'cancelled'; }); if (!list.length) return;
-  if (!window.XLSX) { info('Excel tool not loaded', 'Check your internet connection and reload the page.'); return; }
+function fidelioBook(list) {
   var rows = [['Reference', 'Customer (delivery)', 'Customer (invoicing)', 'Department code', 'Delivery date', 'Product code', 'UM code', 'Quantity', 'Price', 'Localisation code', 'Variable UM', 'Variable quantity'],
     ['VarChar(50)', 'VarChar(25)', 'VarChar(25)', 'VarChar(25)', 'Char(8)', 'VarChar(250)', 'VarChar(25)', 'Float', 'Float', 'VarChar(50)', 'VarChar(25)', 'Float']];
   list.forEach(function (o) { var d = String(o.delivery_date).replace(/-/g, '').slice(0, 8);
@@ -864,6 +866,12 @@ function exportOrders(list) {
   for (var r = 2; r < rows.length; r++) { var c = ws[XLSX.utils.encode_cell({ r: r, c: 4 })]; if (c) { c.t = 's'; c.z = '@'; } }
   ws['!cols'] = [{ wch: 36 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 16 }, { wch: 8 }, { wch: 9 }, { wch: 8 }, { wch: 16 }, { wch: 11 }, { wch: 16 }];
   var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Workbook1');
+  return { rows: rows, wb: wb };
+}
+function exportOrders(list) {
+  list = list.filter(function (o) { return o.status !== 'cancelled'; }); if (!list.length) return;
+  if (!window.XLSX) { info('Excel tool not loaded', 'Check your internet connection and reload the page.'); return; }
+  var fw = fidelioBook(list), rows = fw.rows, wb = fw.wb;
   var d = new Date(), name = 'ORDER IMPORT ' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.xlsx';
   XLSX.writeFile(wb, name);
   var now = new Date().toISOString();
@@ -968,9 +976,10 @@ function downloadPdf(list) {
 /* ---------- EMAIL ---------- */
 function emailOrder(o, btn) {
   var doc; try { doc = makePdf([o]); } catch (e) { info('PDF problem', errMsg(e)); return; }
-  var b64 = doc.output('datauristring').split(',')[1];
+  var b64 = doc.output('datauristring').split(',')[1], xb64 = null;
+  try { if (window.XLSX) xb64 = XLSX.write(fidelioBook([o]).wb, { bookType: 'xlsx', type: 'base64' }); } catch (e) { xb64 = null; }
   var old = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
-  sb.functions.invoke('send-order', { body: { order_id: o.id, filename: pdfName([o]), pdf_base64: b64 } }).then(function (r) {
+  sb.functions.invoke('send-order', { body: { order_id: o.id, filename: pdfName([o]), pdf_base64: b64, xlsx_base64: xb64, xlsx_name: 'ORDER IMPORT ' + o.so_number + '.xlsx' } }).then(function (r) {
     if (btn) { btn.disabled = false; btn.textContent = old; }
     if (r.error) {
       var p = r.error.context && r.error.context.json ? r.error.context.json() : Promise.resolve(null);
@@ -978,7 +987,7 @@ function emailOrder(o, btn) {
       return;
     }
     o.emailed_at = new Date().toISOString(); if (done && done.id === o.id) done.emailed_at = o.emailed_at;
-    info('Email sent', 'Order ' + o.so_number + ' was emailed to: ' + ((r.data && r.data.to) || []).join(', '));
+    var dd = r.data || {}; info('Email sent', 'Order ' + o.so_number + ' was emailed.' + (dd.office && dd.office.length ? '\n\nOffice (PDF + Fidelio Excel): ' + dd.office.join(', ') : '') + (dd.you ? '\n\nYour copy (PDF): ' + dd.you : '') + (!dd.office && dd.to ? '\n\nTo: ' + dd.to.join(', ') : ''));
     loadOrders().then(render); render();
   });
 }
@@ -1110,6 +1119,19 @@ function adminSite(box) {
         h('button', { class: 'btn', onclick: function () { save({ enabled: on.checked }); } }, 'Save'))));
   });
 }
+function pickStore(u, cb) {
+  var q2 = '', list = h('div', { style: 'max-height:50vh;overflow:auto;margin-top:8px' });
+  function fill() {
+    list.textContent = ''; var t = q2.trim().toLowerCase(), n = 0;
+    CUSTS.forEach(function (c) { if (n >= 80) return; if (t && (c.name + ' ' + c.id + ' ' + (c.addr || '')).toLowerCase().indexOf(t) < 0) return; n++;
+      list.append(h('button', { class: 'cust', onclick: function () { closeModal(); cb(c); } }, h('b', {}, c.name), h('span', {}, [c.id, c.addr, c.prov].filter(Boolean).join(' • ')))); });
+    if (!n) list.append(h('div', { class: 'empty' }, 'No match.'));
+  }
+  var inp = h('input', { type: 'search', placeholder: 'Search store name or code…', oninput: function (e) { q2 = e.target.value; fill(); } });
+  modal(h('div', {}, h('h3', {}, 'Which store is ' + (u.full_name || u.email) + '?'), h('p', { class: 'note' }, 'They will only see this store and its orders. They can enter orders for it and send them by email.'), inp, list,
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn sec', onclick: closeModal }, 'Cancel'))));
+  fill(); setTimeout(function () { inp.focus(); }, 50);
+}
 var permOpen = {};
 function adminUsers(box) {
   box.append(h('div', { class: 'empty' }, 'Loading users…'));
@@ -1120,7 +1142,7 @@ function adminUsers(box) {
     var pend = rows.filter(function (x) { return x.status === 'pending'; }).length;
     box.append(h('div', { class: 'banner ' + (pend ? 'warn' : 'ok') }, pend ? pend + ' user' + (pend > 1 ? 's are' : ' is') + ' waiting for approval.' : 'No one is waiting for approval.'));
     if (isAdmin()) box.append(h('div', { class: 'card', style: 'font-size:14px' }, h('b', {}, 'Ranks'),
-      h('div', { class: 'note', style: 'margin-top:4px' }, 'Rep: enters orders, sees only their own, sends them by email (no PDF download). • Office: sees and edits everyone\'s orders, downloads PDFs, exports to Fidelio, sees all customers. • Manager: Office + delete orders, approve users, order emails. • Admin: everything, including products and giving ranks and permissions. • Custom: pick the exact permissions with the boxes.')));
+      h('div', { class: 'note', style: 'margin-top:4px' }, 'Rep: enters orders, sees only their own, sends them by email (no PDF download). • Office: sees and edits everyone\'s orders, downloads PDFs, exports to Fidelio, sees all customers. • Manager: Office + delete orders, approve users, order emails. • Admin: everything, including products and giving ranks and permissions. • Custom: pick the exact permissions with the boxes. • Customer (one store): a store with no rep; sees only its own store and orders, orders and sends by email.')));
     rows.forEach(function (u) {
       function upd(p, done_) { sb.from('profiles').update(p).eq('id', u.id).then(function (x) { if (x.error) info('Could not update', errMsg(x.error)); else { Object.assign(u, p); if (USERS[u.id]) Object.assign(USERS[u.id], p); if (done_) done_(); else render(); } }); }
       var self = u.id === session.user.id, role = roleOf(u);
@@ -1128,7 +1150,7 @@ function adminUsers(box) {
       var head = h('div', { class: 'row' },
         h('div', { class: 'sp' }, h('b', {}, u.full_name || '(no name)'), ' ',
           h('span', { class: 'tag ' + (u.status === 'approved' ? 'exp' : u.status === 'pending' ? 'new' : 'can') }, u.status.toUpperCase()), ' ',
-          u.status === 'approved' ? h('span', { class: 'tag', style: u.is_admin ? 'background:#fdeef0;color:#c9141f' : '' }, (role === 'admin' ? 'ADMIN' : role === 'custom' ? 'CUSTOM' : ROLES[role][0].toUpperCase())) : null,
+          u.status === 'approved' ? h('span', { class: 'tag', style: u.is_admin ? 'background:#fdeef0;color:#c9141f' : '' }, (role === 'admin' ? 'ADMIN' : role === 'custom' ? 'CUSTOM' : role === 'customer' ? 'CUSTOMER' : ROLES[role][0].toUpperCase())) : null,
           h('div', { class: 'note' }, u.email + ' • joined ' + new Date(u.created_at).toLocaleDateString())),
         u.status !== 'approved' ? h('button', { class: 'btn ok sm', onclick: function () { upd({ status: 'approved' }); } }, 'Approve') : null,
         u.status !== 'blocked' && !self ? h('button', { class: 'btn sec sm', onclick: function () { ask('Block ' + (u.full_name || u.email) + '?', 'They will no longer be able to see customers or enter orders.', 'Block', function () { upd({ status: 'blocked', is_admin: false }); }, true); } }, u.status === 'pending' ? 'Reject' : 'Block') : null);
@@ -1138,14 +1160,16 @@ function adminUsers(box) {
         var rs = h('select', { style: 'width:auto;padding:8px', onchange: function (e) {
           var v = e.target.value, nm = u.full_name || u.email;
           if (v === 'custom') { role = 'custom'; permOpen[u.id] = true; paintPerms(true); return; }
-          if (v === 'admin') { ask('Make ' + nm + ' an admin?', 'They will be able to do everything, including giving ranks and permissions to others.', 'Make admin', function () { upd({ is_admin: true }); }, false); e.target.value = role; return; }
+          if (v === 'admin') { ask('Make ' + nm + ' an admin?', 'They will be able to do everything, including giving ranks and permissions to others.', 'Make admin', function () { upd({ is_admin: true, customer_id: null }); }, false); e.target.value = role; return; }
+          if (v === 'customer') { e.target.value = role; pickStore(u, function (c) { upd({ is_admin: false, perms: {}, customer_id: c.id }); }); return; }
           var p = {}; ROLES[v][1].forEach(function (k) { p[k] = true; });
-          upd({ is_admin: false, perms: p });
-        } }, [['rep', 'Rep'], ['office', 'Office'], ['manager', 'Manager'], ['admin', 'Admin'], ['custom', 'Custom']].map(function (x) { return h('option', { value: x[0], selected: role === x[0] }, x[1]); }));
+          upd({ is_admin: false, perms: p, customer_id: null });
+        } }, [['rep', 'Rep'], ['office', 'Office'], ['manager', 'Manager'], ['admin', 'Admin'], ['custom', 'Custom'], ['customer', 'Customer (one store)']].map(function (x) { return h('option', { value: x[0], selected: role === x[0] }, x[1]); }));
         var permBox = h('div', {});
         function paintPerms(show) {
           permBox.textContent = '';
           if (u.is_admin) { permBox.append(h('div', { class: 'note', style: 'margin-top:6px' }, 'Admins have every permission.')); return; }
+          if (u.customer_id) { var cc = custById[u.customer_id]; permBox.append(h('div', { class: 'banner ok', style: 'margin-top:8px' }, '🏪 Customer account for ' + (cc ? cc.name : '') + ' (' + u.customer_id + '). They only see this store, its orders, and can order and send by email. ', h('button', { class: 'btn sec sm', style: 'margin-left:6px', onclick: function () { pickStore(u, function (c) { upd({ customer_id: c.id }); }); } }, 'Change store'))); return; }
           permOpen[u.id] = !!show;
           if (!show) { permBox.append(h('button', { class: 'btn sec sm', style: 'margin-top:8px', onclick: function () { paintPerms(true); } }, '▸ Show permissions')); return; }
           permBox.append(h('button', { class: 'btn sec sm', style: 'margin:8px 0 4px', onclick: function () { paintPerms(false); } }, '▾ Hide permissions'));
@@ -1158,7 +1182,7 @@ function adminUsers(box) {
           });
         }
         card.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'note' }, 'Rank:'), rs), permBox);
-        paintPerms(!!permOpen[u.id]);
+        paintPerms(!!permOpen[u.id] || !!u.customer_id);
       } else if (u.status === 'approved' && !isAdmin()) {
         card.append(h('div', { class: 'note', style: 'margin-top:6px' }, 'Only admins can change ranks and permissions.'));
       }
