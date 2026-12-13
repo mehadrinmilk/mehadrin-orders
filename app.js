@@ -180,6 +180,8 @@ function sysText(st) {
 }
 function paintSysBanner(st) {
   var hd = document.querySelector('header'), b = document.getElementById('sysbanner'), t = sysText(st);
+  // only admins and people who are (or will be) locked out see it; allowed people and the sign-in page don't
+  if (st && 'exempt' in st && !st.admin && (st.exempt || !st.signed)) t = '';
   if (!t) { if (b) b.remove(); setHeaderH(); return; }
   if (!b) { b = h('div', { id: 'sysbanner' }); hd.append(b); }
   b.className = sysState(st); b.textContent = t; setHeaderH();
@@ -223,7 +225,8 @@ function renderPending() {
 
 /* ---------- data ---------- */
 function isAdmin() { return !!(profile && profile.is_admin); }
-function custUser() { return !!(profile && profile.customer_id && !profile.is_admin); }
+function storesOf(u) { return (u && Array.isArray(u.customer_ids) && u.customer_ids.length) ? u.customer_ids : (u && u.customer_id ? [u.customer_id] : []); }
+function custUser() { return !!(profile && !profile.is_admin && storesOf(profile).length); }
 function perm(p) { return isAdmin() || !!(profile && profile.perms && profile.perms[p] === true); }
 function seesAll() { return perm('all_customers') || ['YF', 'OFFICE'].indexOf(String(profile && profile.rep || '').toUpperCase()) >= 0; }
 function canAdminTab() { return perm('manage_users') || perm('manage_settings') || isAdmin(); }
@@ -246,7 +249,7 @@ var ROLES = {
 };
 function roleOf(u) {
   if (u.is_admin) return 'admin';
-  if (u.customer_id) return 'customer';
+  if (storesOf(u).length) return 'customer';
   var on = PERMS.map(function (p) { return p[0]; }).filter(function (k) { return u.perms && u.perms[k] === true; }).sort().join(',');
   for (var r in ROLES) if (ROLES[r][1].slice().sort().join(',') === on) return r;
   return 'custom';
@@ -472,11 +475,11 @@ function checkExisting(cb) {
 }
 var firstCust = null;
 function stepCustomer() {
-  if (custUser() && !cust) cust = custById[profile.customer_id] || { id: profile.customer_id, bill: profile.customer_id, name: profile.customer_id };
-  var card = h('div', { class: 'card' }, h('h2', {}, custUser() ? 'Your order' : 'Who is this order for?'));
+  if (custUser() && !cust && storesOf(profile).length === 1) { var sid = storesOf(profile)[0]; cust = custById[sid] || { id: sid, bill: sid, name: sid }; }
+  var card = h('div', { class: 'card' }, h('h2', {}, custUser() ? (storesOf(profile).length > 1 && !cust ? 'Which store is this order for?' : 'Your order') : 'Who is this order for?'));
   if (cust) {
     card.append(h('div', { class: 'cust', style: 'cursor:default;background:var(--sel);border-color:#7fb2e3' }, h('b', {}, cust.name), h('span', {}, [cust.id, cust.addr, cust.prov, cust.phone].filter(Boolean).join(' • '))),
-      custUser() ? '' : h('button', { class: 'btn sec sm', onclick: function () { cust = null; render(); } }, 'Change customer'));
+      (custUser() && storesOf(profile).length < 2) ? '' : h('button', { class: 'btn sec sm', onclick: function () { cust = null; render(); } }, custUser() ? 'Change store' : 'Change customer'));
     card.append(h('label', { class: 'l' }, 'Delivery date'), h('div', { class: 'chips' }, dateChips()),
       h('input', { type: 'date', value: delDate, min: todayStr(), onchange: function (e) { delDate = e.target.value; render(); } }));
     card.append(h('label', { class: 'l' }, 'Customer PO # (optional)'), h('input', { type: 'text', value: po, maxlength: '30', placeholder: 'e.g. PO 12345', oninput: function (e) { po = e.target.value; } }));
@@ -492,7 +495,7 @@ function stepCustomer() {
       onkeydown: function (e) { if (e.key === 'Enter' && firstCust) { e.preventDefault(); cust = firstCust; render(); } } }));
     if (profile.rep && !seesAll()) card.append(h('div', { class: 'chips' }, h('button', { class: 'chip' + (mineOnly ? ' on' : ''), onclick: function () { mineOnly = true; render(); } }, 'My customers (' + profile.rep + ')'), h('button', { class: 'chip' + (!mineOnly ? ' on' : ''), onclick: function () { mineOnly = false; render(); } }, 'All customers')));
     card.append(h('div', { style: 'margin-top:8px' }, list)); fillCust(list);
-    card.append(h('div', { style: 'margin-top:10px' }, h('button', { class: 'btn sec sm', onclick: newCustModal }, '+ Customer not in the list')));
+    if (!custUser()) card.append(h('div', { style: 'margin-top:10px' }, h('button', { class: 'btn sec sm', onclick: newCustModal }, '+ Customer not in the list')));
   }
   app.append(card);
   if (!cust) setTimeout(function () { var i = document.getElementById('custq'); if (i && window.innerWidth > 700) i.focus(); }, 50);
@@ -1064,9 +1067,10 @@ function renderAdmin() {
   if (adminTab === 'users') adminUsers(box); else if (adminTab === 'emails') adminEmails(box); else if (adminTab === 'products') adminProducts(box); else if (adminTab === 'site') adminSite(box);
 }
 function toLocalInput(t) { if (!t) return ''; var d = new Date(t); if (isNaN(d)) return ''; return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+var siteGrpOpen = {};
 function adminSite(box) {
   box.append(h('div', { class: 'empty' }, 'Loading…'));
-  Promise.all([sb.from('settings').select('value').eq('key', 'shutdown').maybeSingle(), sb.from('profiles').select('id,full_name,email,rep,status,is_admin').order('full_name')]).then(function (rs) {
+  Promise.all([sb.from('settings').select('value').eq('key', 'shutdown').maybeSingle(), sb.from('profiles').select('*').order('full_name')]).then(function (rs) {
     box.textContent = '';
     var v = (rs[0].data && rs[0].data.value) || {}, users = (rs[1].data || []).filter(function (u) { return u.status === 'approved'; });
     var allowed = {}; (v.allowed || []).forEach(function (id) { allowed[id] = true; });
@@ -1082,9 +1086,30 @@ function adminSite(box) {
       : (u && now >= u) ? ['ok', '🟢 The site is ON (the closing time is over: it reopened ' + fmtWhen(v.until) + ').']
       : ['bad', '⏸ The site is CLOSED now' + (u ? ' until ' + fmtWhen(v.until) : ' until further notice') + ' for everyone except admins and the people ticked below.'];
     var ulist = h('div', {});
-    users.forEach(function (x) {
-      var cb = h('input', { type: 'checkbox', checked: x.is_admin || !!allowed[x.id], disabled: x.is_admin, onchange: function (e) { if (e.target.checked) allowed[x.id] = true; else delete allowed[x.id]; } });
-      ulist.append(h('label', { class: 'permrow' }, cb, h('span', {}, h('b', {}, x.full_name || x.email), h('span', { class: 'note' }, '  ' + x.email + (x.rep ? ' • ' + x.rep : '') + (x.is_admin ? ' • admin, always allowed' : '')))));
+    var GROUPS = [['customer', '🏪 Store accounts (customers)'], ['rep', '🧑‍💼 Reps'], ['office', '🏢 Office'], ['manager', '⭐ Managers'], ['custom', '⚙️ Custom'], ['admin', '🔑 Admins (always allowed)']];
+    GROUPS.forEach(function (g) {
+      var members = users.filter(function (x) { return roleOf(x) === g[0]; });
+      if (!members.length) return;
+      var isAdm = g[0] === 'admin', open = !!siteGrpOpen[g[0]];
+      var gcb = h('input', { type: 'checkbox', disabled: isAdm });
+      var count = h('span', { class: 'note' });
+      var body = h('div', { class: 'grpbody', style: 'display:' + (open ? 'block' : 'none') });
+      var tog = h('button', { class: 'btn sec sm', type: 'button', onclick: function () { open = !open; siteGrpOpen[g[0]] = open; body.style.display = open ? 'block' : 'none'; tog.textContent = open ? '▾ Hide people' : '▸ Pick people'; } }, open ? '▾ Hide people' : '▸ Pick people');
+      var cbs = [];
+      function sync() {
+        var n = isAdm ? members.length : members.filter(function (x) { return allowed[x.id]; }).length;
+        gcb.checked = n === members.length; gcb.indeterminate = n > 0 && n < members.length;
+        count.textContent = '  ' + n + ' of ' + members.length + ' can still use it';
+      }
+      members.forEach(function (x) {
+        var cb = h('input', { type: 'checkbox', checked: isAdm || !!allowed[x.id], disabled: isAdm, onchange: function (e) { if (e.target.checked) allowed[x.id] = true; else delete allowed[x.id]; sync(); } });
+        cbs.push(cb);
+        var stores = storesOf(x).map(function (id) { var c = custById[id]; return c ? c.name : id; }).join(', ');
+        body.append(h('label', { class: 'permrow', style: 'padding-left:28px' }, cb, h('span', {}, h('b', {}, x.full_name || x.email), h('span', { class: 'note' }, '  ' + x.email + (x.rep ? ' • ' + x.rep : '') + (stores ? ' • ' + stores : '')))));
+      });
+      gcb.onchange = function () { var on = gcb.checked; members.forEach(function (x, i) { if (on) allowed[x.id] = true; else delete allowed[x.id]; cbs[i].checked = on; }); sync(); };
+      ulist.append(h('div', { class: 'grp' }, h('div', { class: 'row', style: 'padding:8px 0' }, h('label', { style: 'display:flex;gap:10px;align-items:center;flex:1;cursor:pointer' }, gcb, h('span', {}, h('b', {}, g[1]), count)), tog), body));
+      sync();
     });
     var msg = h('div', {});
     function save(next) {
@@ -1112,25 +1137,37 @@ function adminSite(box) {
       h('div', { class: 'row', style: 'padding:4px 0' }, h('label', { style: 'display:flex;gap:10px;align-items:center' }, endAt, h('span', {}, 'Back on at this date and time:')), until),
       h('label', { class: 'l' }, 'Message users see while it is closed (optional)'), msgIn,
       h('label', { class: 'l' }, 'Who can still use it while it is closed?'),
-      h('p', { class: 'note', style: 'margin:0 0 4px' }, 'Tick the people who should keep working. Everyone not ticked is locked out during the closed time.'),
+      h('p', { class: 'note', style: 'margin:0 0 4px' }, 'Tick a whole group to let everyone in it keep working, or open the group with "Pick people" and tick just some of them. Everyone not ticked is locked out during the closed time. Someone approved later is not included until you tick them.'),
       ulist, msg,
       h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:14px' },
         v.enabled ? h('button', { class: 'btn sec', onclick: function () { save({ enabled: false }); } }, '🟢 Turn the site back on now') : null,
         h('button', { class: 'btn', onclick: function () { save({ enabled: on.checked }); } }, 'Save'))));
   });
 }
-function pickStore(u, cb) {
-  var q2 = '', list = h('div', { style: 'max-height:50vh;overflow:auto;margin-top:8px' });
+function pickStores(u, cb) {
+  var sel = storesOf(u).slice(), q2 = '', list = h('div', { style: 'max-height:42vh;overflow:auto;margin-top:8px' }), chosen = h('div', { class: 'chips' }), saveBtn;
+  function paintChosen() {
+    chosen.textContent = '';
+    if (!sel.length) chosen.append(h('span', { class: 'note' }, 'No store picked yet.'));
+    sel.forEach(function (id) { var c = custById[id]; chosen.append(h('button', { class: 'chip on', title: 'Remove', onclick: function () { sel = sel.filter(function (x) { return x !== id; }); paintChosen(); fill(); } }, (c ? c.name : id) + '  ✕')); });
+    saveBtn.disabled = !sel.length; saveBtn.textContent = 'Save ' + sel.length + ' store' + (sel.length === 1 ? '' : 's');
+  }
   function fill() {
     list.textContent = ''; var t = q2.trim().toLowerCase(), n = 0;
-    CUSTS.forEach(function (c) { if (n >= 80) return; if (t && (c.name + ' ' + c.id + ' ' + (c.addr || '')).toLowerCase().indexOf(t) < 0) return; n++;
-      list.append(h('button', { class: 'cust', onclick: function () { closeModal(); cb(c); } }, h('b', {}, c.name), h('span', {}, [c.id, c.addr, c.prov].filter(Boolean).join(' • ')))); });
+    CUSTS.forEach(function (c) { if (n >= 100) return; if (t && (c.name + ' ' + c.id + ' ' + (c.addr || '')).toLowerCase().indexOf(t) < 0) return; n++;
+      var on = sel.indexOf(c.id) >= 0;
+      list.append(h('label', { class: 'permrow' }, h('input', { type: 'checkbox', checked: on, onchange: function (e) { if (e.target.checked) { if (sel.indexOf(c.id) < 0) sel.push(c.id); } else sel = sel.filter(function (x) { return x !== c.id; }); paintChosen(); } }),
+        h('span', {}, h('b', {}, c.name), h('span', { class: 'note' }, '  ' + [c.id, c.addr, c.prov].filter(Boolean).join(' • '))))); });
     if (!n) list.append(h('div', { class: 'empty' }, 'No match.'));
   }
-  var inp = h('input', { type: 'search', placeholder: 'Search store name or code…', oninput: function (e) { q2 = e.target.value; fill(); } });
-  modal(h('div', {}, h('h3', {}, 'Which store is ' + (u.full_name || u.email) + '?'), h('p', { class: 'note' }, 'They will only see this store and its orders. They can enter orders for it and send them by email.'), inp, list,
-    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn sec', onclick: closeModal }, 'Cancel'))));
-  fill(); setTimeout(function () { inp.focus(); }, 50);
+  var inp = h('input', { type: 'search', placeholder: 'Search store name, code or address…', oninput: function (e) { q2 = e.target.value; fill(); } });
+  saveBtn = h('button', { class: 'btn', onclick: function () { closeModal(); cb(sel.slice()); } }, 'Save');
+  modal(h('div', {}, h('h3', {}, 'Which store' + '(s) does ' + (u.full_name || u.email) + ' order for?'),
+    h('p', { class: 'note' }, 'Tick one store, or several if this customer has more than one. They will only see these stores and their orders. With one store it is filled in automatically; with several they pick which store each order is for.'),
+    chosen, inp, list,
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn sec', onclick: closeModal }, 'Cancel'), saveBtn)));
+  document.getElementById('mbox').style.maxWidth = '560px';
+  paintChosen(); fill(); setTimeout(function () { inp.focus(); }, 50);
 }
 var permOpen = {};
 function adminUsers(box) {
@@ -1142,7 +1179,7 @@ function adminUsers(box) {
     var pend = rows.filter(function (x) { return x.status === 'pending'; }).length;
     box.append(h('div', { class: 'banner ' + (pend ? 'warn' : 'ok') }, pend ? pend + ' user' + (pend > 1 ? 's are' : ' is') + ' waiting for approval.' : 'No one is waiting for approval.'));
     if (isAdmin()) box.append(h('div', { class: 'card', style: 'font-size:14px' }, h('b', {}, 'Ranks'),
-      h('div', { class: 'note', style: 'margin-top:4px' }, 'Rep: enters orders, sees only their own, sends them by email (no PDF download). • Office: sees and edits everyone\'s orders, downloads PDFs, exports to Fidelio, sees all customers. • Manager: Office + delete orders, approve users, order emails. • Admin: everything, including products and giving ranks and permissions. • Custom: pick the exact permissions with the boxes. • Customer (one store): a store with no rep; sees only its own store and orders, orders and sends by email.')));
+      h('div', { class: 'note', style: 'margin-top:4px' }, 'Rep: enters orders, sees only their own, sends them by email (no PDF download). • Office: sees and edits everyone\'s orders, downloads PDFs, exports to Fidelio, sees all customers. • Manager: Office + delete orders, approve users, order emails. • Admin: everything, including products and giving ranks and permissions. • Custom: pick the exact permissions with the boxes. • Customer (store account): a customer with no rep, linked to one or more of their stores; sees only those stores and their orders, orders and sends by email.')));
     rows.forEach(function (u) {
       function upd(p, done_) { sb.from('profiles').update(p).eq('id', u.id).then(function (x) { if (x.error) info('Could not update', errMsg(x.error)); else { Object.assign(u, p); if (USERS[u.id]) Object.assign(USERS[u.id], p); if (done_) done_(); else render(); } }); }
       var self = u.id === session.user.id, role = roleOf(u);
@@ -1160,16 +1197,18 @@ function adminUsers(box) {
         var rs = h('select', { style: 'width:auto;padding:8px', onchange: function (e) {
           var v = e.target.value, nm = u.full_name || u.email;
           if (v === 'custom') { role = 'custom'; permOpen[u.id] = true; paintPerms(true); return; }
-          if (v === 'admin') { ask('Make ' + nm + ' an admin?', 'They will be able to do everything, including giving ranks and permissions to others.', 'Make admin', function () { upd({ is_admin: true, customer_id: null }); }, false); e.target.value = role; return; }
-          if (v === 'customer') { e.target.value = role; pickStore(u, function (c) { upd({ is_admin: false, perms: {}, customer_id: c.id }); }); return; }
+          if (v === 'admin') { ask('Make ' + nm + ' an admin?', 'They will be able to do everything, including giving ranks and permissions to others.', 'Make admin', function () { upd({ is_admin: true, customer_id: null, customer_ids: null }); }, false); e.target.value = role; return; }
+          if (v === 'customer') { e.target.value = role; pickStores(u, function (ids) { upd({ is_admin: false, perms: {}, customer_id: null, customer_ids: ids }); }); return; }
           var p = {}; ROLES[v][1].forEach(function (k) { p[k] = true; });
-          upd({ is_admin: false, perms: p, customer_id: null });
-        } }, [['rep', 'Rep'], ['office', 'Office'], ['manager', 'Manager'], ['admin', 'Admin'], ['custom', 'Custom'], ['customer', 'Customer (one store)']].map(function (x) { return h('option', { value: x[0], selected: role === x[0] }, x[1]); }));
+          upd({ is_admin: false, perms: p, customer_id: null, customer_ids: null });
+        } }, [['rep', 'Rep'], ['office', 'Office'], ['manager', 'Manager'], ['admin', 'Admin'], ['custom', 'Custom'], ['customer', 'Customer (store account)']].map(function (x) { return h('option', { value: x[0], selected: role === x[0] }, x[1]); }));
         var permBox = h('div', {});
         function paintPerms(show) {
           permBox.textContent = '';
           if (u.is_admin) { permBox.append(h('div', { class: 'note', style: 'margin-top:6px' }, 'Admins have every permission.')); return; }
-          if (u.customer_id) { var cc = custById[u.customer_id]; permBox.append(h('div', { class: 'banner ok', style: 'margin-top:8px' }, '🏪 Customer account for ' + (cc ? cc.name : '') + ' (' + u.customer_id + '). They only see this store, its orders, and can order and send by email. ', h('button', { class: 'btn sec sm', style: 'margin-left:6px', onclick: function () { pickStore(u, function (c) { upd({ customer_id: c.id }); }); } }, 'Change store'))); return; }
+          if (storesOf(u).length) { var ids = storesOf(u); permBox.append(h('div', { class: 'banner ok', style: 'margin-top:8px' }, h('b', {}, '🏪 Customer account – ' + ids.length + ' store' + (ids.length === 1 ? '' : 's') + ': '),
+            ids.map(function (id) { var c = custById[id]; return (c ? c.name : id) + ' (' + id + ')'; }).join(' • '), ' ',
+            h('button', { class: 'btn sec sm', style: 'margin-left:6px', onclick: function () { pickStores(u, function (ids2) { upd({ customer_id: null, customer_ids: ids2 }); }); } }, 'Change stores'))); return; }
           permOpen[u.id] = !!show;
           if (!show) { permBox.append(h('button', { class: 'btn sec sm', style: 'margin-top:8px', onclick: function () { paintPerms(true); } }, '▸ Show permissions')); return; }
           permBox.append(h('button', { class: 'btn sec sm', style: 'margin:8px 0 4px', onclick: function () { paintPerms(false); } }, '▾ Hide permissions'));
@@ -1182,7 +1221,7 @@ function adminUsers(box) {
           });
         }
         card.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'note' }, 'Rank:'), rs), permBox);
-        paintPerms(!!permOpen[u.id] || !!u.customer_id);
+        paintPerms(!!permOpen[u.id] || storesOf(u).length > 0);
       } else if (u.status === 'approved' && !isAdmin()) {
         card.append(h('div', { class: 'note', style: 'margin-top:6px' }, 'Only admins can change ranks and permissions.'));
       }
