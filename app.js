@@ -101,8 +101,10 @@ function boot() {
     profile = r.data;
     paintWho();
     if (!profile || profile.status !== 'approved') { renderPending(); hideLoader(); return; }
+    checkSite().then(function (st) { if (!st.open) { renderClosed(st); hideLoader(); return; }
     mineOnly = !!profile.rep && !seesAll();
     loadData();
+    });
   });
 }
 
@@ -155,6 +157,35 @@ function renderAuth() {
     h('label', { class: 'l' }, 'Email'), email, h('label', { class: 'l' }, 'Password'), pw, btn, msg));
 }
 
+/* ---------- site on/off ---------- */
+var siteTimer = null, siteClosed = false;
+function checkSite() {
+  return sb.rpc('site_status').then(function (r) { return (r && !r.error && r.data) ? r.data : { open: true }; }, function () { return { open: true }; });
+}
+function fmtWhen(t) { var d = new Date(t); return isNaN(d) ? '' : d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+function renderClosed(st) {
+  siteClosed = true; nav.textContent = ''; app.textContent = ''; document.getElementById('cartbar').style.display = 'none';
+  app.append(h('div', { class: 'card big' },
+    h('div', { class: 'ck', style: 'background:var(--redtint);color:var(--red2)' }, '⏸'),
+    h('h2', {}, 'The order site is closed right now'),
+    st.message ? h('p', { style: 'white-space:pre-wrap' }, st.message) : null,
+    h('p', { class: 'note' }, st.until ? 'It opens again ' + fmtWhen(st.until) + '.' : 'It is closed until further notice.'),
+    h('p', { class: 'note' }, 'Anything you were typing is kept on this device and comes back when the site reopens.'),
+    h('div', { class: 'row', style: 'justify-content:center;margin-top:12px' },
+      h('button', { class: 'btn', onclick: function () { siteClosed = false; boot(); } }, 'Check again'),
+      h('button', { class: 'btn sec', onclick: function () { sb.auth.signOut(); } }, 'Sign out'))));
+}
+function watchSite() {
+  clearInterval(siteTimer);
+  siteTimer = setInterval(function () {
+    if (!session || !profile || profile.status !== 'approved' || profile.is_admin) return;
+    checkSite().then(function (st) {
+      if (!st.open && !siteClosed) renderClosed(st);
+      else if (st.open && siteClosed) { siteClosed = false; boot(); }
+    });
+  }, 60000);
+}
+watchSite();
 function renderPending() {
   nav.textContent = ''; app.textContent = '';
   var blocked = profile && profile.status === 'blocked';
@@ -349,7 +380,7 @@ function paintNav() {
 }
 var lastView = '';
 function render() {
-  if (!profile || profile.status !== 'approved') return;
+  if (!profile || profile.status !== 'approved' || siteClosed) return;
   var view = tab + '|' + step + '|' + (done ? 'd' : '') + '|' + (tab === 'admin' ? adminTab : '');
   app.classList.toggle('anim', view !== lastView); lastView = view;
   soFarPaint = null; itemsRefresh = null;
@@ -993,12 +1024,67 @@ function renderCatalog() {
 
 /* ---------- ADMIN ---------- */
 function renderAdmin() {
-  var tabs = [['users', 'Users & permissions', 'manage_users'], ['emails', 'Order emails', 'manage_settings'], ['products', 'Products', 'admin_only']].filter(function (t) { return t[2] === 'admin_only' ? isAdmin() : perm(t[2]); });
+  var tabs = [['users', 'Users & permissions', 'manage_users'], ['emails', 'Order emails', 'manage_settings'], ['products', 'Products', 'admin_only'], ['site', 'Site on / off', 'admin_only']].filter(function (t) { return t[2] === 'admin_only' ? isAdmin() : perm(t[2]); });
   if (!tabs.some(function (t) { return t[0] === adminTab; })) adminTab = tabs.length ? tabs[0][0] : '';
   app.append(h('div', { class: 'chips', style: 'margin-bottom:10px' }, tabs.map(function (t) {
     return h('button', { class: 'chip' + (adminTab === t[0] ? ' on' : ''), onclick: function () { adminTab = t[0]; render(); } }, t[1]); })));
   var box = h('div', {}); app.append(box);
-  if (adminTab === 'users') adminUsers(box); else if (adminTab === 'emails') adminEmails(box); else if (adminTab === 'products') adminProducts(box);
+  if (adminTab === 'users') adminUsers(box); else if (adminTab === 'emails') adminEmails(box); else if (adminTab === 'products') adminProducts(box); else if (adminTab === 'site') adminSite(box);
+}
+function toLocalInput(t) { if (!t) return ''; var d = new Date(t); if (isNaN(d)) return ''; return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+function adminSite(box) {
+  box.append(h('div', { class: 'empty' }, 'Loading…'));
+  Promise.all([sb.from('settings').select('value').eq('key', 'shutdown').maybeSingle(), sb.from('profiles').select('id,full_name,email,rep,status,is_admin').order('full_name')]).then(function (rs) {
+    box.textContent = '';
+    var v = (rs[0].data && rs[0].data.value) || {}, users = (rs[1].data || []).filter(function (u) { return u.status === 'approved'; });
+    var allowed = {}; (v.allowed || []).forEach(function (id) { allowed[id] = true; });
+    var on = h('input', { type: 'checkbox', checked: !!v.enabled });
+    var startNow = h('input', { type: 'radio', name: 'sstart', checked: !v.from }), startAt = h('input', { type: 'radio', name: 'sstart', checked: !!v.from });
+    var from = h('input', { type: 'datetime-local', value: toLocalInput(v.from), style: 'max-width:260px', onfocus: function () { startAt.checked = true; } });
+    var endNever = h('input', { type: 'radio', name: 'send', checked: !v.until }), endAt = h('input', { type: 'radio', name: 'send', checked: !!v.until });
+    var until = h('input', { type: 'datetime-local', value: toLocalInput(v.until), style: 'max-width:260px', onfocus: function () { endAt.checked = true; } });
+    var msgIn = h('textarea', { rows: '2', placeholder: 'e.g. Ordering is closed for today. Call the office for anything urgent.' }, v.message || '');
+    var now = Date.now(), f = v.from ? Date.parse(v.from) : null, u = v.until ? Date.parse(v.until) : null;
+    var state = !v.enabled ? ['ok', '🟢 The site is ON for everyone.']
+      : (f && now < f) ? ['warn', '🕒 Scheduled: closes ' + fmtWhen(v.from) + (u ? ', back on ' + fmtWhen(v.until) : ', until you turn it back on') + '.']
+      : (u && now >= u) ? ['ok', '🟢 The site is ON (the closing time is over: it reopened ' + fmtWhen(v.until) + ').']
+      : ['bad', '⏸ The site is CLOSED now' + (u ? ' until ' + fmtWhen(v.until) : ' until further notice') + ' for everyone except admins and the people ticked below.'];
+    var ulist = h('div', {});
+    users.forEach(function (x) {
+      var cb = h('input', { type: 'checkbox', checked: x.is_admin || !!allowed[x.id], disabled: x.is_admin, onchange: function (e) { if (e.target.checked) allowed[x.id] = true; else delete allowed[x.id]; } });
+      ulist.append(h('label', { class: 'permrow' }, cb, h('span', {}, h('b', {}, x.full_name || x.email), h('span', { class: 'note' }, '  ' + x.email + (x.rep ? ' • ' + x.rep : '') + (x.is_admin ? ' • admin, always allowed' : '')))));
+    });
+    var msg = h('div', {});
+    function save(next) {
+      msg.textContent = '';
+      var val = { enabled: next.enabled, from: null, until: null, message: clean(msgIn.value) || null, allowed: Object.keys(allowed) };
+      if (startAt.checked && from.value) val.from = new Date(from.value).toISOString();
+      if (endAt.checked && until.value) val.until = new Date(until.value).toISOString();
+      if (next.enabled && startAt.checked) { if (!from.value) { msg.append(h('div', { class: 'banner bad' }, 'Pick the date and time it should close.')); return; } val.from = new Date(from.value).toISOString(); }
+      if (next.enabled && endAt.checked) { if (!until.value) { msg.append(h('div', { class: 'banner bad' }, 'Pick the date and time it should open again.')); return; } val.until = new Date(until.value).toISOString(); }
+      if (next.enabled && val.from && val.until && val.until <= val.from) { msg.append(h('div', { class: 'banner bad' }, 'The "back on" time must be after the closing time.')); return; }
+      sb.from('settings').upsert({ key: 'shutdown', value: val }).then(function (r) {
+        if (r.error) { msg.append(h('div', { class: 'banner bad' }, 'Not saved: ' + errMsg(r.error))); return; }
+        toast(val.enabled ? 'Saved. The closing schedule is set.' : 'Saved. The site is on for everyone.'); render();
+      });
+    }
+    box.append(h('div', { class: 'card' }, h('h2', {}, 'Site on / off'),
+      h('div', { class: 'banner ' + state[0] }, state[1]),
+      h('label', { class: 'permrow' }, on, h('span', {}, h('b', {}, 'Turn the site off for users'), h('span', { class: 'note' }, ' – admins can always use it'))),
+      h('label', { class: 'l' }, 'When should it close?'),
+      h('label', { class: 'permrow', style: 'border:0;padding:4px 0' }, startNow, h('span', {}, 'Right away')),
+      h('div', { class: 'row', style: 'padding:4px 0' }, h('label', { style: 'display:flex;gap:10px;align-items:center' }, startAt, h('span', {}, 'At this date and time:')), from),
+      h('label', { class: 'l' }, 'When should it open again?'),
+      h('label', { class: 'permrow', style: 'border:0;padding:4px 0' }, endNever, h('span', {}, 'Until I turn it back on (until further notice)')),
+      h('div', { class: 'row', style: 'padding:4px 0' }, h('label', { style: 'display:flex;gap:10px;align-items:center' }, endAt, h('span', {}, 'Back on at this date and time:')), until),
+      h('label', { class: 'l' }, 'Message users see while it is closed (optional)'), msgIn,
+      h('label', { class: 'l' }, 'Who can still use it while it is closed?'),
+      h('p', { class: 'note', style: 'margin:0 0 4px' }, 'Tick the people who should keep working. Everyone not ticked is locked out during the closed time.'),
+      ulist, msg,
+      h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:14px' },
+        v.enabled ? h('button', { class: 'btn sec', onclick: function () { save({ enabled: false }); } }, '🟢 Turn the site back on now') : null,
+        h('button', { class: 'btn', onclick: function () { save({ enabled: on.checked }); } }, 'Save'))));
+  });
 }
 var permOpen = {};
 function adminUsers(box) {
