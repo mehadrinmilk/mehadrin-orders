@@ -173,10 +173,10 @@ function sysState(st) {
 }
 function sysText(st) {
   var k = sysState(st); if (!k) return '';
-  if (k === 'upcoming') return 'ℹ️ Planned maintenance: Order Desk will be offline from ' + fmtAt(st.from) + (st.until ? ' until ' + fmtAt(st.until) + '.' : ' until further notice.') + ' Please submit your orders before then.';
+  if (k === 'upcoming') return '⚠️ PLANNED MAINTENANCE:  Order Desk will be offline from ' + fmtAt(st.from) + (st.until ? ' until ' + fmtAt(st.until) + '.' : ' until further notice.') + ' Please submit your orders before then.';
   var since = st.from ? ' since ' + fmtAt(st.from) : '';
-  return st.until ? '⚠️ Scheduled maintenance: Order Desk has been offline' + since + '. Service will resume ' + fmtAt(st.until) + '. Thank you for your patience.'
-    : '⚠️ Order Desk is temporarily offline' + since + '. We\'ll be back shortly. Thank you for your patience.';
+  return st.until ? '⚠️ SYSTEM OFFLINE: Order Desk has been offline' + since + '. Service will resume ' + fmtAt(st.until) + '. Thank you for your patience.'
+    : '⚠️ SYSTEM OFFLINE: Order Desk is temporarily offline' + since + '. We\'ll be back shortly. Thank you for your patience.';
 }
 function paintSysBanner(st) {
   var hd = document.querySelector('header'), b = document.getElementById('sysbanner'), t = sysText(st);
