@@ -56,33 +56,13 @@ function ask(title, msg, okLabel, cb, bad) {
 }
 
 /* ---------- loading screen ---------- */
-var QUOTES = [
-  'Error 502: ERP not found. Orders found anyway.',
-  'Fidelio is down. Sales are not.',
-  'Gateway closed? We built a side door.',
-  'Every order is a promise. Let\'s keep it.',
-  'Your next "yes" is one conversation away.',
-  'Great service is the best sales pitch.',
-  'Small orders add up to full trucks.',
-  'Show up, follow up, and the orders follow.',
-  'Customers remember how you made them feel.',
-  'Today\'s effort is tomorrow\'s delivery.',
-  'One more call could be the best order of the day.',
-  'Consistency beats talent when talent isn\'t consistent.',
-  'Fresh product, fresh start. Let\'s make it a great day!',
-  'Listen first. The customer will tell you what to sell.',
-  'Every route starts with a single order.'
-];
-var loaderShownAt = Date.now(), quoteTimer = null, qi = Math.floor(Math.random() * QUOTES.length);
-function nextQuote() { var el = document.getElementById('quote'); if (!el) return; el.style.opacity = 0;
-  setTimeout(function () { qi = (qi + 1 + Math.floor(Math.random() * (QUOTES.length - 1))) % QUOTES.length; el.textContent = QUOTES[qi]; el.append(h('small', {}, 'Mehadrin Order Desk')); el.style.opacity = 1; }, 400); }
-function showLoader() { var l = document.getElementById('loader'); if (!l) return; if (l.classList.contains('out')) { l.classList.remove('out'); loaderShownAt = Date.now(); nextQuote(); }
-  if (!quoteTimer) quoteTimer = setInterval(nextQuote, 3500); }
-function hideLoader() { var wait = Math.max(0, 1800 - (Date.now() - loaderShownAt));
-  setTimeout(function () { var l = document.getElementById('loader'); if (l) l.classList.add('out'); clearInterval(quoteTimer); quoteTimer = null; }, wait); }
-function setHeaderH() { var hd = document.querySelector('header'); if (hd) document.documentElement.style.setProperty('--hh', hd.offsetHeight + 'px'); }
-window.addEventListener('resize', setHeaderH); setTimeout(setHeaderH, 0); setInterval(setHeaderH, 1500);
-(function () { var el = document.getElementById('quote'); if (el) { el.textContent = QUOTES[qi]; el.append(h('small', {}, 'Mehadrin Order Desk')); } showLoader(); })();
+var APP_UPDATED = 'Dec 13, 2026 2:52 PM';
+(function () { var sm = document.querySelector('.brand small'); if (sm) sm.innerHTML = '<span class="so">SALES ORDERS &middot; </span>Updated ' + APP_UPDATED; })();
+var loaderShownAt = Date.now();
+function showLoader() { var l = document.getElementById('loader'); if (l && l.classList.contains('out')) { l.classList.remove('out'); loaderShownAt = Date.now(); } }
+function hideLoader() { var wait = Math.max(0, 600 - (Date.now() - loaderShownAt));
+  setTimeout(function () { var l = document.getElementById('loader'); if (l) l.classList.add('out'); }, wait); }
+showLoader();
 
 /* ---------- auth ---------- */
 sb.auth.onAuthStateChange(function (ev, s) {
