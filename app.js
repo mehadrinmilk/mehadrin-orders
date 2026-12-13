@@ -23,7 +23,7 @@ function parseD(s) { var p = String(s).slice(0, 10).split('-'); return new Date(
 function fmtDate(s) { return s ? parseD(s).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : ''; }
 function fmtLong(s) { return s ? parseD(s).toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : ''; }
 function unitsOf(it) { var u = it && Array.isArray(it.units) && it.units.length ? it.units : [[(it && it.um) || 'CS', 1]]; return u.map(function (x) { return [String(x[0]).toUpperCase(), +x[1] || 1]; }); }
-function unitOpts(it) { return unitsOf(it).map(function (x) { return x[0]; }); }
+function unitOpts(it) { var o = unitsOf(it).map(function (x) { return x[0]; }); return (typeof custUser === 'function' && custUser() && o.indexOf('CS') >= 0) ? ['CS'] : o; }
 function defUnit(it) { var o = unitOpts(it), d = it && String(it.um || '').toUpperCase(); return o.indexOf(d) >= 0 ? d : o[0]; }
 function unitOf(sku) { var it = bySku[sku], o = unitOpts(it); return o.indexOf(umSel[sku]) >= 0 ? umSel[sku] : defUnit(it); }
 var UNAMES = { CS: 'Case', UN: 'Unit', LB: 'Lb', KG: 'Kg', L: 'Liter', ML: 'ml', DZ: 'Dozen', GR: 'Gram' };
@@ -486,7 +486,7 @@ function stepCustomer() {
     card.append(h('label', { class: 'l' }, 'Notes for the warehouse (optional)'), h('textarea', { rows: '2', placeholder: 'e.g. deliver before 8am', oninput: function (e) { notes = e.target.value; } }, notes));
     var last = ORDERS.filter(function (o) { return o.customer_id === cust.id && o.status !== 'cancelled' && (!editing || o.id !== editing.id); })[0];
     if (last) card.append(h('div', { class: 'banner ok', style: 'margin-top:14px' }, 'Last order: ' + fmtDate(last.delivery_date) + ' • ' + last.lines.length + ' lines. ',
-      h('button', { class: 'btn sm sec', style: 'margin-left:6px', disabled: !delDate, onclick: function () { checkExisting(function () { cart = {}; umSel = {}; last.lines.forEach(function (l) { var it = itemFor(l.sku); if (it) { cart[it.code] = l.qty; umSel[it.code] = String(l.um).toUpperCase(); } }); step = 2; render(); }); } }, delDate ? 'Repeat last order' : 'Pick a date to repeat')));
+      h('button', { class: 'btn sm sec', style: 'margin-left:6px', disabled: !delDate, onclick: function () { checkExisting(function () { cart = {}; umSel = {}; var skipped = 0; last.lines.forEach(function (l) { var it = itemFor(l.sku), um = String(l.um).toUpperCase(); if (!it) return; if (unitOpts(it).indexOf(um) < 0) { skipped++; return; } cart[it.code] = l.qty; umSel[it.code] = um; }); step = 2; render(); if (skipped) toast(skipped + ' line' + (skipped === 1 ? ' was' : 's were') + ' ordered by unit last time and left out. Add them again by the case.'); }); } }, delDate ? 'Repeat last order' : 'Pick a date to repeat')));
     card.append(h('div', { class: 'row', style: 'margin-top:16px;justify-content:flex-end' }, h('button', { class: 'btn', disabled: !delDate, onclick: function () { checkExisting(function () { step = 2; render(); }); } }, delDate ? 'Continue to items →' : 'Pick a delivery date')));
   } else {
     var list = h('div', {});
