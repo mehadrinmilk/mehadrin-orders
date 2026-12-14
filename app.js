@@ -24,7 +24,9 @@ function fmtDate(s) { return s ? parseD(s).toLocaleDateString(undefined, { weekd
 function fmtLong(s) { return s ? parseD(s).toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : ''; }
 function unitsOf(it) { var u = it && Array.isArray(it.units) && it.units.length ? it.units : [[(it && it.um) || 'CS', 1]]; return u.map(function (x) { return [String(x[0]).toUpperCase(), +x[1] || 1]; }); }
 function unitOpts(it) { var o = unitsOf(it).map(function (x) { return x[0]; }); return (typeof custUser === 'function' && custUser() && o.indexOf('CS') >= 0 && !(it && it.cust_units)) ? ['CS'] : o; }
-function defUnit(it) { var o = unitOpts(it), d = it && String(it.um || '').toUpperCase(); return o.indexOf(d) >= 0 ? d : o[0]; }
+function defUnit(it) { var o = unitOpts(it), d = it && String(it.um || '').toUpperCase();
+  if (typeof cust !== 'undefined' && cust && /^FB/i.test(String(cust.id || '')) && o.indexOf('UN') >= 0) return 'UN'; // food bank accounts order by unit
+  return o.indexOf(d) >= 0 ? d : o[0]; }
 function unitOf(sku) { var it = bySku[sku], o = unitOpts(it); return o.indexOf(umSel[sku]) >= 0 ? umSel[sku] : defUnit(it); }
 var UNAMES = { CS: 'Case', UN: 'Unit', LB: 'Lb', KG: 'Kg', L: 'Liter', ML: 'ml', DZ: 'Dozen', GR: 'Gram' };
 function unitLabel(it, u) { u = String(u || '').toUpperCase(); var f = 1; unitsOf(it).forEach(function (x) { if (x[0] === u) f = x[1]; });
@@ -56,7 +58,7 @@ function ask(title, msg, okLabel, cb, bad) {
 }
 
 /* ---------- loading screen ---------- */
-var APP_VERSION = '20261214-1001', APP_UPDATED = 'Dec 14, 2026 10:01 AM';
+var APP_VERSION = '20261214-1605', APP_UPDATED = 'Dec 14, 2026 4:05 PM';
 (function () {
   // The time only shows when index.html AND app.js are both the new version.
   var sm = document.querySelector('.brand small'), m = document.querySelector('meta[name="app-version"]'), pageV = m ? m.content : '';
@@ -259,7 +261,7 @@ function loadData() {
     setItems(r[1]);
     loaded = true;
     return loadOrders();
-  }).then(function () { restoreLocal(); render(); hideLoader(); startAutosave(); loadImages(); }).catch(function (e) { hideLoader(); app.textContent = ''; app.append(h('div', { class: 'banner bad' }, 'Could not load data: ' + errMsg(e))); });
+  }).then(function () { return loadStock(); }).then(function () { restoreLocal(); render(); hideLoader(); startAutosave(); loadImages(); }).catch(function (e) { hideLoader(); app.textContent = ''; app.append(h('div', { class: 'banner bad' }, 'Could not load data: ' + errMsg(e))); });
 }
 function setItems(list) {
   ITEMS = list.slice().sort(function (a, b) { return (+a.sort || 0) - (+b.sort || 0); }); bySku = {}; bySkuU = {}; CATS = [];
@@ -538,10 +540,19 @@ function quickAdd(refresh) {
     list.textContent = '';
     matches.forEach(function (it, i) {
       list.append(h('button', { type: 'button', class: 'qaopt' + (i === hi ? ' on' : ''), onmousedown: function (e) { e.preventDefault(); choose(it); } },
-        thumb(it, 'sm'), h('b', {}, it.code), ' – ', it.name, h('span', { class: 'note' }, it.pack ? '  ' + it.pack : ''), it.note ? h('span', { class: 'inote' }, ' ⚠ ' + it.note) : null));
+        thumb(it, 'sm'), h('b', {}, it.code), ' – ', it.name, ' ', stockTag(it), h('span', { class: 'note' }, it.pack ? '  ' + it.pack : ''), it.note ? h('span', { class: 'inote' }, ' ⚠ ' + it.note) : null));
     });
   }
-  function choose(it) {
+  function choose(it, sure) {
+    if (!sure && cart[it.code] > 0) {
+      matches = []; list.textContent = ''; inp.value = '';
+      modal(h('div', {}, h('h3', {}, 'Already on this order'),
+        h('p', {}, it.name + ' (' + it.code + ') is already on this order: ' + cart[it.code] + ' ' + unitLabel(it, unitOf(it.code)) + '.'), h('p', {}, 'Do you want to add more?'),
+        h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' },
+          h('button', { class: 'btn sec', onclick: function () { closeModal(); inp.focus(); } }, 'No, go back'),
+          h('button', { class: 'btn', onclick: function () { closeModal(); choose(it, true); } }, 'Yes, add more'))));
+      return;
+    }
     picked = it; matches = []; list.textContent = ''; inp.value = ''; msg.textContent = '';
     qname.textContent = it.code + ' – ' + it.name + (it.note ? '  ⚠ ' + it.note : '');
     us.textContent = ''; unitOpts(it).forEach(function (u) { us.append(h('option', { value: u, selected: unitOf(it.code) === u }, unitLabel(it, u))); });
@@ -561,7 +572,9 @@ function quickAdd(refresh) {
   inp.addEventListener('keydown', function (e) {
     if (e.key === 'ArrowDown') { e.preventDefault(); if (matches.length) { hi = (hi + 1) % matches.length; paint(); } }
     else if (e.key === 'ArrowUp') { e.preventDefault(); if (matches.length) { hi = (hi - 1 + matches.length) % matches.length; paint(); } }
-    else if (e.key === 'Enter') { e.preventDefault(); if (matches.length) choose(matches[hi]); else if (inp.value.trim()) msg.textContent = 'No item matches "' + inp.value.trim() + '".'; }
+    else if (e.key === 'Enter') { e.preventDefault(); if (matches.length) choose(matches[hi]); else if (inp.value.trim()) { var bad = inp.value.trim();
+      modal(h('div', {}, h('h3', {}, 'Item not found'), h('p', {}, 'There is no product with the code or name "' + bad + '". Check the code and try again.'),
+        h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn', onclick: function () { closeModal(); inp.focus(); inp.select(); } }, 'OK')))); } }
     else if (e.key === 'Escape') { inp.value = ''; matches = []; list.textContent = ''; }
   });
   qty.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); } });
@@ -578,7 +591,7 @@ function quickAdd(refresh) {
     keys.forEach(function (k, i) {
       var it = bySku[k] || { name: k };
       sfList.append(h('div', { class: 'sfrow' + (i === 0 ? ' newest' : '') }, h('b', { class: 'sfq' }, cart[k]), h('span', { class: 'sfu' }, unitOf(k)),
-        h('span', { class: 'sp' }, it.name, h('small', { class: 'note' }, '  ' + k)),
+        h('span', { class: 'sp' }, it.name, h('small', { class: 'note' }, '  ' + k), ' ', stockTag(it)),
         h('button', { class: 'sfx', title: 'Remove', onclick: function () { setQty(k, 0); if (itemsRefresh) itemsRefresh(); } }, '✕')));
     });
   };
@@ -639,6 +652,17 @@ function loadImages() {
     }).catch(function () {});
   });
 }
+var STOCK = { t: null, s: {} };
+function loadStock() { return sb.from('settings').select('value').eq('key', 'stock').maybeSingle().then(function (r) { var v = r && r.data && r.data.value; if (v && v.s) STOCK = { t: v.t || null, s: v.s }; }, function () {}); }
+function showStock() { return !custUser() && STOCK.t; }
+function stockOf(it) { var x = it && (STOCK.s[it.code] || STOCK.s[String(it.code).toUpperCase()]); return x ? { um: String(x[0] || '').toUpperCase(), q: +x[1] } : null; }
+function fmtQty(n) { return (Math.round(n * 100) / 100).toString(); }
+function stockTag(it, big) {
+  if (!showStock()) return null; var x = stockOf(it);
+  if (!x) return h('span', { class: 'stk none' }, 'Stock: –');
+  return h('span', { class: 'stk ' + (x.q > 0 ? 'ok' : 'out') + (big ? ' big' : '') }, (x.q > 0 ? 'In stock: ' : 'Out of stock: ') + fmtQty(x.q) + ' ' + x.um);
+}
+function stockWhen() { return STOCK.t ? new Date(STOCK.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; }
 function imgOf(it) { return it && IMGS[String(it.code).toUpperCase()]; }
 function thumb(it, cls) {
   var src = imgOf(it);
@@ -648,6 +672,7 @@ function thumb(it, cls) {
 function itemInfo(it) {
   var rows = [['Item code', it.code], ['Category', it.category || '-'], ['Pack size', it.pack || '-'],
     ['Units', unitOpts(it).map(function (u) { return unitLabel(it, u) + (u === defUnit(it) ? ' (default)' : ''); }).join('  •  ')], ['Unit UPC', it.unit_upc || '-'], ['Case UPC', it.case_upc || '-']];
+  if (showStock()) { var sx = stockOf(it); rows.push(['Stock', sx ? fmtQty(sx.q) + ' ' + sx.um + ' available (as of ' + stockWhen() + ')' : 'Not in the stock list (as of ' + stockWhen() + ')']); }
   modal(h('div', {}, imgOf(it) ? h('div', { class: 'bigpic' }, h('img', { src: imgOf(it), alt: it.name })) : null, h('h3', { style: 'margin-bottom:10px' }, it.name),
     h('table', {}, rows.map(function (r) { return h('tr', {}, h('td', { style: 'color:var(--mut);width:92px;vertical-align:top' }, r[0]), h('td', { style: 'font-weight:600;word-break:break-word' }, r[1])); })),
     it.note ? h('div', { class: 'banner bad', style: 'margin-top:10px' }, '⚠ ' + it.note) : null,
@@ -659,7 +684,7 @@ function itemRow(it) {
   inp.addEventListener('input', function () { setQty(sku, inp.value); row.className = 'item' + (cart[sku] ? ' has' : ''); });
   inp.addEventListener('focus', function () { inp.select(); });
   row = h('div', { class: 'item' + (cart[sku] ? ' has' : '') }, thumb(it),
-    h('div', { class: 'nm', title: 'Tap for details', onclick: function () { itemInfo(it); } }, h('b', {}, it.name), h('span', {}, [sku, it.pack].filter(Boolean).join(' • ')), noteTag(it)),
+    h('div', { class: 'nm', title: 'Tap for details', onclick: function () { itemInfo(it); } }, h('b', {}, it.name), h('span', {}, [sku, it.pack].filter(Boolean).join(' • ')), stockTag(it), noteTag(it)),
     h('div', { class: 'qty' }, h('button', { 'aria-label': 'less', onclick: function () { setQty(sku, (cart[sku] || 0) - 1); sync(); } }, '−'), inp,
       h('button', { 'aria-label': 'more', onclick: function () { setQty(sku, (cart[sku] || 0) + 1); sync(); } }, '+'),
       h('div', { class: 'stp' }, h('button', { type: 'button', 'aria-label': 'more', onclick: function () { setQty(sku, (cart[sku] || 0) + 1); sync(); } }, '▲'),
@@ -689,7 +714,7 @@ function stepReview() {
   lines.forEach(function (l) {
     var it = bySku[l.sku];
     var inp = h('input', { type: 'number', inputmode: 'numeric', min: '0', value: l.qty, style: 'width:70px;padding:7px;text-align:center', onchange: function (e) { setQty(l.sku, e.target.value); render(); } });
-    tb.append(h('tr', {}, h('td', {}, h('b', {}, l.name), h('div', { class: 'note' }, [l.sku, packFor(l.pack, l.um)].filter(Boolean).join(' • ')), noteTag(it)), h('td', { class: 'n' }, inp, ' ', it ? unitPicker(it, render) : l.um),
+    tb.append(h('tr', {}, h('td', {}, h('b', {}, l.name), h('div', { class: 'note' }, [l.sku, packFor(l.pack, l.um)].filter(Boolean).join(' • ')), stockTag(it), noteTag(it)), h('td', { class: 'n' }, inp, ' ', it ? unitPicker(it, render) : l.um),
       h('td', {}, h('button', { class: 'btn sec sm', 'aria-label': 'remove', onclick: function () { setQty(l.sku, 0); render(); } }, '✕'))));
   });
   c.append(tb);
@@ -1055,6 +1080,7 @@ function renderCatalog() {
     arr.slice(0, 400).forEach(function (it) {
       list.append(h('div', { class: 'item' }, thumb(it, 'lg'), h('div', { class: 'nm', onclick: function () { itemInfo(it); } }, h('b', {}, it.name),
         h('span', {}, [it.code, it.pack, it.category].filter(Boolean).join(' • ')),
+        stockTag(it),
         h('span', {}, 'Units: ' + unitOpts(it).map(function (u) { return unitLabel(it, u) + (u === defUnit(it) ? ' (default)' : ''); }).join(', ')),
         h('span', { class: 'upcs' }, 'Unit UPC: ' + (it.unit_upc || '—') + '   •   Case UPC: ' + (it.case_upc || '—')), noteTag(it))));
     });
@@ -1065,14 +1091,38 @@ function renderCatalog() {
 
 /* ---------- ADMIN ---------- */
 function renderAdmin() {
-  var tabs = [['users', 'Users & permissions', 'manage_users'], ['emails', 'Order emails', 'manage_settings'], ['products', 'Products', 'admin_only'], ['site', 'Site on / off', 'admin_only']].filter(function (t) { return t[2] === 'admin_only' ? isAdmin() : perm(t[2]); });
+  var tabs = [['users', 'Users & permissions', 'manage_users'], ['emails', 'Order emails', 'manage_settings'], ['products', 'Products', 'admin_only'], ['stock', 'Inventory', 'admin_only'], ['site', 'Site on / off', 'admin_only']].filter(function (t) { return t[2] === 'admin_only' ? isAdmin() : perm(t[2]); });
   if (!tabs.some(function (t) { return t[0] === adminTab; })) adminTab = tabs.length ? tabs[0][0] : '';
   app.append(h('div', { class: 'chips', style: 'margin-bottom:10px' }, tabs.map(function (t) {
     return h('button', { class: 'chip' + (adminTab === t[0] ? ' on' : ''), onclick: function () { adminTab = t[0]; render(); } }, t[1]); })));
   var box = h('div', {}); app.append(box);
-  if (adminTab === 'users') adminUsers(box); else if (adminTab === 'emails') adminEmails(box); else if (adminTab === 'products') adminProducts(box); else if (adminTab === 'site') adminSite(box);
+  if (adminTab === 'users') adminUsers(box); else if (adminTab === 'emails') adminEmails(box); else if (adminTab === 'products') adminProducts(box); else if (adminTab === 'site') adminSite(box); else if (adminTab === 'stock') adminStock(box);
 }
 function toLocalInput(t) { if (!t) return ''; var d = new Date(t); if (isNaN(d)) return ''; return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+function adminStock(box) {
+  var n = Object.keys(STOCK.s || {}).length, inS = 0; Object.keys(STOCK.s || {}).forEach(function (k) { if (+STOCK.s[k][1] > 0) inS++; });
+  var msg = h('div', {});
+  var file = h('input', { type: 'file', accept: '.json,application/json', onchange: function (e) {
+    msg.textContent = ''; var f = e.target.files[0]; if (!f) return;
+    var rd = new FileReader();
+    rd.onload = function () {
+      var v; try { v = JSON.parse(rd.result); } catch (er) { msg.append(h('div', { class: 'banner bad' }, 'This is not a stock file (could not read it).')); return; }
+      if (!v || typeof v !== 'object' || !v.s || typeof v.s !== 'object') { msg.append(h('div', { class: 'banner bad' }, 'This is not a stock file. It should look like {"t": time, "s": {code: [unit, quantity]}}.')); return; }
+      var clean_ = {}, cnt = 0; Object.keys(v.s).forEach(function (k) { var x = v.s[k]; if (Array.isArray(x) && x.length >= 2 && isFinite(+x[1])) { clean_[String(k).slice(0, 40)] = [String(x[0] || '').slice(0, 6), +x[1]]; cnt++; } });
+      if (!cnt) { msg.append(h('div', { class: 'banner bad' }, 'The file has no stock lines.')); return; }
+      var val = { t: v.t || new Date().toISOString(), s: clean_ };
+      sb.from('settings').upsert({ key: 'stock', value: val }).then(function (r) {
+        if (r.error) { msg.append(h('div', { class: 'banner bad' }, 'Not saved: ' + errMsg(r.error))); return; }
+        STOCK = val; toast('Inventory updated: ' + cnt + ' products'); render();
+      });
+    };
+    rd.readAsText(f);
+  } });
+  box.append(h('div', { class: 'card' }, h('h2', {}, 'Inventory'),
+    h('div', { class: 'banner ' + (STOCK.t ? 'ok' : 'warn') }, STOCK.t ? 'Stock as of ' + stockWhen() + ' • ' + n + ' products • ' + inS + ' in stock, ' + (n - inS) + ' out of stock.' : 'No stock loaded yet.'),
+    h('p', { class: 'note' }, 'Stock shows to staff in the product lists, Quick add, Order so far, Review, product details and the Catalog. Store (customer) accounts do not see it.'),
+    h('label', { class: 'l' }, 'Upload a new stock file (stock.json from Fidelio / the refresh-stock command)'), file, msg));
+}
 var siteGrpOpen = {};
 function adminSite(box) {
   box.append(h('div', { class: 'empty' }, 'Loading…'));
