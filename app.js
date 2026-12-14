@@ -56,7 +56,7 @@ function ask(title, msg, okLabel, cb, bad) {
 }
 
 /* ---------- loading screen ---------- */
-var APP_VERSION = '20261213-1507', APP_UPDATED = 'Dec 13, 2026 3:07 PM';
+var APP_VERSION = '20261214-1001', APP_UPDATED = 'Dec 14, 2026 10:01 AM';
 (function () {
   // The time only shows when index.html AND app.js are both the new version.
   var sm = document.querySelector('.brand small'), m = document.querySelector('meta[name="app-version"]'), pageV = m ? m.content : '';
@@ -259,7 +259,7 @@ function loadData() {
     setItems(r[1]);
     loaded = true;
     return loadOrders();
-  }).then(function () { restoreLocal(); render(); hideLoader(); startAutosave(); }).catch(function (e) { hideLoader(); app.textContent = ''; app.append(h('div', { class: 'banner bad' }, 'Could not load data: ' + errMsg(e))); });
+  }).then(function () { restoreLocal(); render(); hideLoader(); startAutosave(); loadImages(); }).catch(function (e) { hideLoader(); app.textContent = ''; app.append(h('div', { class: 'banner bad' }, 'Could not load data: ' + errMsg(e))); });
 }
 function setItems(list) {
   ITEMS = list.slice().sort(function (a, b) { return (+a.sort || 0) - (+b.sort || 0); }); bySku = {}; bySkuU = {}; CATS = [];
@@ -538,7 +538,7 @@ function quickAdd(refresh) {
     list.textContent = '';
     matches.forEach(function (it, i) {
       list.append(h('button', { type: 'button', class: 'qaopt' + (i === hi ? ' on' : ''), onmousedown: function (e) { e.preventDefault(); choose(it); } },
-        h('b', {}, it.code), ' – ', it.name, h('span', { class: 'note' }, it.pack ? '  ' + it.pack : ''), it.note ? h('span', { class: 'inote' }, ' ⚠ ' + it.note) : null));
+        thumb(it, 'sm'), h('b', {}, it.code), ' – ', it.name, h('span', { class: 'note' }, it.pack ? '  ' + it.pack : ''), it.note ? h('span', { class: 'inote' }, ' ⚠ ' + it.note) : null));
     });
   }
   function choose(it) {
@@ -627,10 +627,28 @@ function unitPicker(it, after) {
   return h('select', { class: 'umsel', 'aria-label': 'unit', onchange: function (e) { umSel[it.code] = e.target.value; if (soFarPaint) soFarPaint(); if (after) after(); } },
     opts.map(function (u) { return h('option', { value: u, selected: unitOf(it.code) === u }, unitLabel(it, u)); }));
 }
+/* ---------- product pictures (product-images-1..4.json next to index.html) ---------- */
+var IMGS = {}, imgsLoaded = false;
+function loadImages() {
+  if (imgsLoaded) return; imgsLoaded = true;
+  [1, 2, 3, 4].forEach(function (n) {
+    fetch('product-images-' + n + '.json?v=' + APP_VERSION).then(function (r) { return r.ok ? r.json() : {}; }).then(function (m) {
+      Object.keys(m || {}).forEach(function (k) { if (/^data:image\/(jpeg|png|webp);base64,/.test(m[k])) IMGS[k.toUpperCase()] = m[k]; });
+      var a = document.activeElement, typing = a && a.matches && a.matches('input,textarea,select');
+      if (itemsRefresh) itemsRefresh(); else if (tab === 'catalog' && !typing) render();
+    }).catch(function () {});
+  });
+}
+function imgOf(it) { return it && IMGS[String(it.code).toUpperCase()]; }
+function thumb(it, cls) {
+  var src = imgOf(it);
+  return h('div', { class: 'thumb' + (cls ? ' ' + cls : '') + (src ? '' : ' none'), onclick: function (e) { e.stopPropagation(); itemInfo(it); } },
+    src ? h('img', { src: src, alt: '', loading: 'lazy' }) : h('span', {}, '📦'));
+}
 function itemInfo(it) {
   var rows = [['Item code', it.code], ['Category', it.category || '-'], ['Pack size', it.pack || '-'],
     ['Units', unitOpts(it).map(function (u) { return unitLabel(it, u) + (u === defUnit(it) ? ' (default)' : ''); }).join('  •  ')], ['Unit UPC', it.unit_upc || '-'], ['Case UPC', it.case_upc || '-']];
-  modal(h('div', {}, h('h3', { style: 'margin-bottom:10px' }, it.name),
+  modal(h('div', {}, imgOf(it) ? h('div', { class: 'bigpic' }, h('img', { src: imgOf(it), alt: it.name })) : null, h('h3', { style: 'margin-bottom:10px' }, it.name),
     h('table', {}, rows.map(function (r) { return h('tr', {}, h('td', { style: 'color:var(--mut);width:92px;vertical-align:top' }, r[0]), h('td', { style: 'font-weight:600;word-break:break-word' }, r[1])); })),
     it.note ? h('div', { class: 'banner bad', style: 'margin-top:10px' }, '⚠ ' + it.note) : null,
     h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn', onclick: closeModal }, 'Close'))));
@@ -640,7 +658,7 @@ function itemRow(it) {
   function sync() { row.className = 'item' + (cart[sku] ? ' has' : ''); inp.value = cart[sku] || ''; inp.classList.remove('bump'); void inp.offsetWidth; inp.classList.add('bump'); }
   inp.addEventListener('input', function () { setQty(sku, inp.value); row.className = 'item' + (cart[sku] ? ' has' : ''); });
   inp.addEventListener('focus', function () { inp.select(); });
-  row = h('div', { class: 'item' + (cart[sku] ? ' has' : '') },
+  row = h('div', { class: 'item' + (cart[sku] ? ' has' : '') }, thumb(it),
     h('div', { class: 'nm', title: 'Tap for details', onclick: function () { itemInfo(it); } }, h('b', {}, it.name), h('span', {}, [sku, it.pack].filter(Boolean).join(' • ')), noteTag(it)),
     h('div', { class: 'qty' }, h('button', { 'aria-label': 'less', onclick: function () { setQty(sku, (cart[sku] || 0) - 1); sync(); } }, '−'), inp,
       h('button', { 'aria-label': 'more', onclick: function () { setQty(sku, (cart[sku] || 0) + 1); sync(); } }, '+'),
@@ -1035,7 +1053,7 @@ function renderCatalog() {
     });
     count.textContent = arr.length + ' item' + (arr.length === 1 ? '' : 's') + (arr.length > 400 ? ' (showing the first 400)' : '');
     arr.slice(0, 400).forEach(function (it) {
-      list.append(h('div', { class: 'item' }, h('div', { class: 'nm' }, h('b', {}, it.name),
+      list.append(h('div', { class: 'item' }, thumb(it, 'lg'), h('div', { class: 'nm', onclick: function () { itemInfo(it); } }, h('b', {}, it.name),
         h('span', {}, [it.code, it.pack, it.category].filter(Boolean).join(' • ')),
         h('span', {}, 'Units: ' + unitOpts(it).map(function (u) { return unitLabel(it, u) + (u === defUnit(it) ? ' (default)' : ''); }).join(', ')),
         h('span', { class: 'upcs' }, 'Unit UPC: ' + (it.unit_upc || '—') + '   •   Case UPC: ' + (it.case_upc || '—')), noteTag(it))));
