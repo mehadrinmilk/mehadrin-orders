@@ -58,7 +58,7 @@ function ask(title, msg, okLabel, cb, bad) {
 }
 
 /* ---------- loading screen ---------- */
-var APP_VERSION = '20261214-1605', APP_UPDATED = 'Dec 14, 2026 4:05 PM';
+var APP_VERSION = '20261215-1044', APP_UPDATED = 'Dec 15, 2026 10:44 AM';
 (function () {
   // The time only shows when index.html AND app.js are both the new version.
   var sm = document.querySelector('.brand small'), m = document.querySelector('meta[name="app-version"]'), pageV = m ? m.content : '';
@@ -68,6 +68,7 @@ var APP_VERSION = '20261214-1605', APP_UPDATED = 'Dec 14, 2026 4:05 PM';
 })();
 function setHeaderH() { var hd = document.querySelector('header'); if (hd) document.documentElement.style.setProperty('--hh', hd.offsetHeight + 'px'); }
 window.addEventListener('resize', setHeaderH); setTimeout(setHeaderH, 0); setInterval(setHeaderH, 1500);
+document.addEventListener('wheel', function (e) { var bar = e.target && e.target.closest && e.target.closest('.catbar'); if (!bar || !e.deltaY || bar.scrollWidth <= bar.clientWidth) return; bar.scrollLeft += e.deltaY; e.preventDefault(); }, { passive: false });
 var loaderShownAt = Date.now();
 function showLoader() { var l = document.getElementById('loader'); if (l && l.classList.contains('out')) { l.classList.remove('out'); loaderShownAt = Date.now(); } }
 function hideLoader() { var wait = Math.max(0, 600 - (Date.now() - loaderShownAt));
@@ -1064,11 +1065,15 @@ function renderCustomers() {
 function renderCatalog() {
   var list = h('div', {}), count = h('b', {});
   var s = h('input', { type: 'search', placeholder: '🔍 Search code, name, pack size, category or UPC…', value: catQ, oninput: function (e) { catQ = e.target.value; fill(); } });
-  var bar = h('div', { class: 'catbar' });
-  function chip(k, label) { return h('button', { class: 'chip' + (catCat === k ? ' on' : ''), onclick: function () { catCat = k; render(); } }, label); }
-  bar.append(chip('', 'All'));
-  CATS.forEach(function (c) { bar.append(chip(c, c)); });
-  app.append(h('div', { class: 'sticky' }, s, bar), h('div', { class: 'row', style: 'margin:4px 2px 8px' }, count), list);
+  var bar = h('div', { class: 'catbar' }), side = h('div', { class: 'catside' });
+  var counts = {}, all = 0; ITEMS.forEach(function (it) { if (it.active) { counts[it.category] = (counts[it.category] || 0) + 1; all++; } });
+  function pick(k) { catCat = k; render(); window.scrollTo(0, 0); }
+  function chip(k, label) { return h('button', { class: 'chip' + (catCat === k ? ' on' : ''), onclick: function () { pick(k); } }, label); }
+  function srow(k, label, n) { return h('button', { class: 'catrow' + (catCat === k ? ' on' : ''), onclick: function () { pick(k); } }, h('span', {}, label), h('small', {}, n)); }
+  bar.append(chip('', 'All')); side.append(srow('', 'All items', all));
+  CATS.forEach(function (c) { bar.append(chip(c, c)); side.append(srow(c, c, counts[c] || 0)); });
+  app.append(h('div', { class: 'itemsgrid' }, side, h('div', { class: 'itemsmain' }, h('div', { class: 'sticky' }, s, bar), h('div', { class: 'row', style: 'margin:4px 2px 8px' }, count), list)));
+  setTimeout(function () { var on = side.querySelector('.catrow.on'); if (on) side.scrollTop = Math.max(0, on.offsetTop - side.clientHeight / 2); }, 0);
   function fill() {
     list.textContent = ''; var t = catQ.trim().toLowerCase(), words = t ? t.split(/\s+/) : [];
     var arr = ITEMS.filter(function (it) {
